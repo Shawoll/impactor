@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Impactor: drop an asteroid on Earth</title>
+<meta name="description" content="Pick a place, size an asteroid and watch what it does, from the flash to the last broken window. Real cities, real terrain, published impact physics.">
+<meta name="theme-color" content="#05080c">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M9 4l12-1 8 9-2 12-11 5-11-6L3 13z' fill='%23cdbf5e'/%3E%3Cpath d='M9 4l7 10 13-2M16 14l0 15M16 14L3 13' stroke='%23413c1c' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/anybody.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="modulepreload" href="vendor/three.min.js">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body data-mode="loading">
+<canvas id="view" aria-label="3D view of Earth. Drag to turn, scroll to zoom."></canvas>
+<div class="shade" aria-hidden="true"></div>
+<div id="labels"></div>
+
+<header>
+  <h1><button id="home" type="button" title="Back to the globe">Impactor</button></h1>
+  <p class="lead">Pick a place. Drop an asteroid on it.</p>
+  <div class="find">
+    <input id="find" type="text" role="combobox" aria-expanded="false" aria-controls="found" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Search any place on Earth" aria-label="Search any place on Earth">
+    <ul id="found" role="listbox" aria-label="Places found" hidden></ul>
+  </div>
+  <nav id="places" aria-label="Impact location"></nav>
+  <nav id="stories" aria-label="Impacts that really happened"><h2>It really happened</h2></nav>
+  <p id="placeNote" class="note" aria-live="polite"></p>
+</header>
+
+<div class="tools">
+  <button id="night" type="button" aria-pressed="false">Night</button>
+  <button id="sound" type="button" aria-pressed="true">Sound</button>
+  <button id="mesh" type="button" aria-pressed="false">Show mesh</button>
+  <button id="zones" type="button" aria-pressed="true">Damage zones</button>
+  <button id="motion" type="button" aria-pressed="true">Full motion</button>
+  <button id="about" type="button">How it works</button>
+  <button id="lang" type="button">Slovensky</button>
+</div>
+
+<section id="versus" aria-label="The two impacts compared" hidden></section>
+<p id="caption" aria-live="polite" hidden></p>
+<section id="story" aria-live="polite" hidden></section>
+<aside id="report" aria-live="polite" hidden></aside>
+
+<aside id="rock" aria-label="The asteroid">
+  <div id="rockWho" aria-live="polite"></div>
+  <dl id="rockFacts"></dl>
+  <div class="acts"><button id="rockPath" type="button">See its path</button><button id="rockStop" type="button">Try to stop it</button></div>
+  <div class="turn"><button id="rockPrev" type="button">Previous</button><button id="rockNext" type="button">Next</button><button id="rockTune" type="button" aria-pressed="false" aria-controls="settings">Adjust</button><button id="rockAll" type="button" aria-haspopup="dialog">See all 16</button></div>
+</aside>
+
+<aside id="voyage" class="plate" aria-live="polite" hidden></aside>
+<div id="spaceTags" aria-hidden="true"></div>
+<button id="skip" type="button" hidden>Skip</button>
+
+<footer class="dock">
+  <div class="figure">
+    <output id="figure"></output>
+    <p id="figureNote"></p>
+  </div>
+  <div class="ruler" id="sizeRuler">
+    <input id="size" type="range" min="0" max="1000" step="2" value="464" aria-label="Asteroid diameter">
+    <div class="marks" id="sizeMarks"></div>
+  </div>
+  <div class="ruler" id="timeRuler">
+    <input id="time" type="range" min="0" max="1000" value="0" aria-label="Time since impact">
+    <div class="marks" id="timeMarks"></div>
+  </div>
+  <form class="settings" id="settings">
+    <label>Speed <output id="speedOut"></output><input id="speed" type="range" min="11" max="72" step="1" value="20"></label>
+    <label>Angle <output id="angleOut"></output><input id="angle" type="range" min="10" max="90" step="5" value="45"></label>
+    <fieldset><legend>Made of</legend>
+      <input type="radio" name="material" id="m-stone" value="stone" checked><label for="m-stone">Stone</label>
+      <input type="radio" name="material" id="m-rubble" value="rubble"><label for="m-rubble">Rubble</label>
+      <input type="radio" name="material" id="m-iron" value="iron"><label for="m-iron">Iron</label>
+      <input type="radio" name="material" id="m-comet" value="comet"><label for="m-comet">Ice</label>
+    </fieldset>
+    <fieldset><legend>Shape</legend>
+      <input type="radio" name="shape" id="s-rough" value="rough" checked><label for="s-rough">Rough</label>
+      <input type="radio" name="shape" id="s-round" value="round"><label for="s-round">Round</label>
+      <input type="radio" name="shape" id="s-long" value="long"><label for="s-long">Long</label>
+      <input type="radio" name="shape" id="s-twin" value="twin"><label for="s-twin">Double</label>
+    </fieldset>
+    <button id="drop" type="submit">Drop asteroid</button>
+  </form>
+  <div class="replay">
+    <button id="play" type="button">Pause</button>
+    <button id="look" type="button">Look into the crater</button>
+    <button id="stand" type="button">Watch from the ground</button>
+    <button id="later" type="button" hidden>Days and years after</button>
+    <label id="farBox">Distance <output id="farOut"></output><input id="far" type="range" min="0" max="1000" value="500"></label>
+    <button id="versusStart" type="button">Compare</button>
+    <button id="share" type="button" aria-haspopup="dialog">Share</button>
+    <button id="again" type="button" class="main">Try another asteroid</button>
+  </div>
+</footer>
+
+<div id="probe" hidden></div>
+<p id="status" role="status">Loading Earth</p>
+
+<dialog id="shareBox" aria-labelledby="shareTitle">
+  <h2 id="shareTitle">Share this impact</h2>
+  <div class="choices">
+    <button id="shareLink" type="button"><b>Copy link</b>Opens the same asteroid over the same place</button>
+    <button id="sharePicture" type="button"><b>Save picture</b>What you see now, with a caption</button>
+    <button id="shareVideo" type="button"><b>Record video</b>Plays the impact from the start and saves it</button>
+  </div>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+
+<dialog id="galleryBox" aria-labelledby="galleryTitle">
+  <h2 id="galleryTitle">Real asteroids and comets</h2>
+  <p>From smallest to largest. Pick one to hang it over your target.</p>
+  <div id="gallery"></div>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+
+<dialog id="aboutBox" aria-labelledby="aboutTitle">
+  <h2 id="aboutTitle">How it works</h2>
+  <p>Energy, crater, blast, heat and shaking follow the equations of Collins, Melosh and Marcus (2005), the model behind Imperial College London’s impact calculator. Real impacts would differ, often by a factor of two or more.</p>
+  <p>Deaths are a rough first-day estimate for an unwarned population. They combine blast, burns and burial with a map of where people live, and leave out tsunamis, later fires, famine and climate. Coasts do flood on screen, by a simple rule of thumb.</p>
+  <p>The ten named places are part of this site. Anywhere else, and the view from the ground, load live from the map services below, so those services see which area you look at.</p>
+  <p>The rock hanging over the city is drawn at true scale, and so are the buildings, craters and damage zones. Relief is exaggerated when you look from far away. The clouds of fire and dust are an artist’s impression sized from the energy.</p>
+  <p>Sizes, densities, spins and odds of the real asteroids and comets come from NASA JPL. Their overall shapes follow the published measurements, and the craters and boulders on them are invented. Shape changes only the look: the damage is worked out for a sphere of the same volume.</p>
+  <p>Paths round the Sun come from NASA JPL. The rescue follows a rule from published deflection studies: a tiny push, made years ahead, adds up to a large shift. The new path on the map is exaggerated, because the real change would be too small to see.</p>
+  <p>The years after an impact are the least certain part. They are a line drawn through two climate studies: Dai and Timmermann (2025) for an asteroid like Bennu, and Senel and colleagues (2023) for the dinosaurs’ asteroid. Tsunami arrival times follow the real depth of the sea.</p>
+  <h3>Data</h3>
+  <ul>
+    <li>Real asteroids and comets: <a href="https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html">NASA JPL Small-Body Database</a> and <a href="https://cneos.jpl.nasa.gov/sentry/">Sentry</a>, read in December 2026</li>
+    <li><a href="https://s2maps.eu">Sentinel-2 cloudless</a> by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016 and 2017), <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, resampled and colour matched</li>
+    <li>Blue Marble and Black Marble imagery from NASA Earth Observatory and NASA GIBS</li>
+    <li>Moon map from NASA’s Lunar Reconnaissance Orbiter</li>
+    <li>Clouds by <a href="https://www.solarsystemscope.com/textures/">Solar System Scope</a>, CC BY 4.0</li>
+    <li>Elevation from <a href="https://registry.opendata.aws/terrain-tiles/">Mapzen Terrain Tiles</a> (SRTM, GMTED2010, ETOPO1 and others)</li>
+    <li>Buildings, bridges and water © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, ODbL, served live by <a href="https://openfreemap.org">OpenFreeMap</a> and <a href="https://openmaptiles.org">OpenMapTiles</a>. Missing heights, roofs and setbacks are guessed</li>
+    <li>City names from <a href="https://www.geonames.org">GeoNames</a>, CC BY 4.0</li>
+    <li>Population from <a href="https://data.humdata.org/dataset/kontur-population-dataset">Kontur Population 2023</a>, CC BY 4.0</li>
+  </ul>
+  <form method="dialog"><button class="main">Close</button></form>
+</dialog>
+
+<noscript><p id="status">Impactor needs JavaScript and WebGL 2.</p></noscript>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

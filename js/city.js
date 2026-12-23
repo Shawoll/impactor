@@ -1,0 +1,63 @@
+// Turns plain footprints into something that reads as a city: setbacks, roof plant, spires, gabled houses, bridges.
+const hash = (x, z, k = 0) => { const s = Math.sin(x * 9170.1 + z * 31171.7 + k * 74.7) * 43758.5453; return s - Math.floor(s); };
+export const KIND = { block: 0, house: 1, bridge: 2 };
+
+const rank = b => { const i = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'].indexOf(b.kind); return i < 0 ? 9 : i; };
+/** buildings: [{x, z, w, d, a, h}] in km, biggest first. Returns instance arrays for boxes and houses. */
+export function dress(buildings, bridges = [], ground = () => 0) {
+  const boxes = [], houses = [];
+  const put = (list, b, w, h, d, lift, total, kind, base) => list.push([b.x, b.z, w, h, d, b.a, base, lift, total, kind]);
+  const pylons = [];      // carriageways, tracks and footpaths of one crossing share a single pair of towers
+  for (const b of [...bridges].sort((a, b) => rank(a) - rank(b))) {
+    const [p, q] = [b.line[0], b.line[b.line.length - 1]], bank = Math.max(0, ground(...p), ground(...q));
+    const mid = b.line[b.line.length >> 1], water = b.line.length > 2 ? ground(...mid) : ground((p[0] + q[0]) / 2, (p[1] + q[1]) / 2);
+    const over = (water < 0.0005 || water < bank - 0.003) && rank(b) < 9 && !pylons.some(q => Math.hypot(q[0] - mid[0], q[1] - mid[1]) < 0.35); if (over && Math.hypot(p[0] - q[0], p[1] - q[1]) > 0.85) pylons.push(mid);
+    for (const s of spans(b, over)) put(boxes, s, s.w, s.h, s.d, s.lift, s.top, KIND.bridge, bank);
+  }
+  for (const b of buildings) {
+    const { w, d, h } = b, base = ground(b.x, b.z), r = hash(b.x, b.z), q = hash(b.x, b.z, 1), thin = Math.min(w, d);
+    if (h < 0.0125 && w * d < 0.00042) { put(houses, b, w, h * 1.12 + 0.0012, d, 0, h, KIND.house, base); continue; }
+    if (h > 0.045 && thin > 0.014) {
+      if (r < 0.62) {                                                    // stepped tower
+        const a = 0.16 + 0.2 * q, c = a + (1 - a) * (0.55 + 0.25 * r), n1 = 0.78 + 0.12 * q, n2 = n1 * (0.68 + 0.16 * r);
+        put(boxes, b, w, h * a, d, 0, h, 0, base); put(boxes, b, w * n1, h * (c - a), d * n1, h * a, h, 0, base); put(boxes, b, w * n2, h * (1 - c), d * n2, h * c, h, 0, base);
+      } else { put(boxes, b, w, h, d, 0, h, 0, base); put(boxes, b, w * 0.5, 0.005, d * 0.5, h, h, 0, base); }
+      if (h > 0.17 && q > 0.45) put(boxes, b, thin * 0.07, h * 0.16, thin * 0.07, h, h, KIND.bridge, base);
+    } else {
+      put(boxes, b, w, h, d, 0, h, 0, base);
+      if (h > 0.018 && q > 0.4) put(boxes, b, w * (0.25 + 0.2 * r), 0.0035, d * (0.3 + 0.2 * q), h, h, 0, base);
+    }
+  }
+  return { boxes: pack(boxes), houses: pack(houses) };
+}
+
+function pack(rows) {
+  const n = rows.length, o = { n, iPos: new Float32Array(n * 2), iSize: new Float32Array(n * 3), iMisc: new Float32Array(n * 4), iAng: new Float32Array(n) };
+  rows.forEach((r, i) => { o.iPos.set([r[0], r[1]], i * 2); o.iSize.set([r[2], r[3], r[4]], i * 3); o.iAng[i] = r[5]; o.iMisc.set([r[6], r[7], r[8], r[9]], i * 4); });
+  return o;
+}
+
+/** Break a bridge into deck pieces on a gentle arch, with piers, and pylons if it is long. */
+function* spans({ kind, line }, river) {
+  const seg = []; let len = 0;
+  for (let i = 1; i < line.length; i++) { const x = line[i][0] - line[i - 1][0], z = line[i][1] - line[i - 1][1], l = Math.hypot(x, z); if (l > 1e-4) { seg.push([line[i - 1], x / l, z / l, l, len]); len += l; } }
+  if (len < 0.06) return;
+  const width = { motorway: 0.022, trunk: 0.02, primary: 0.017, rail: 0.01 }[kind] ?? 0.012, rise = Math.min(0.042, 0.006 + len * 0.045), at = s => 0.003 + rise * Math.sin(Math.PI * Math.min(1, Math.max(0, s / len))) ** 0.7;
+  const walk = s => { const g = seg.find(q => s <= q[4] + q[3]) ?? seg[seg.length - 1]; return [g[0][0] + g[1] * (s - g[4]), g[0][1] + g[2] * (s - g[4]), Math.atan2(g[2], g[1])]; };
+  const step = Math.min(0.05, len / 3), n = Math.ceil(len / step);
+  for (let i = 0; i < n; i++) { const s = (i + 0.5) / n * len, [x, z, a] = walk(s), y = at(s); yield { x, z, a, w: len / n * 1.06, d: width, h: 0.0022, lift: y, top: y }; }
+  const towers = river && len > 0.9 && kind !== 'rail' ? [0.24, 0.76] : [], piers = Math.max(0, Math.round(len / 0.11) - 1);
+  for (let i = 1; i <= piers; i++) { const s = i / (piers + 1); if (towers.length && s > 0.2 && s < 0.8) continue; const [x, z, a] = walk(s * len); yield { x, z, a, w: 0.004, d: width * 0.8, h: at(s * len), lift: 0, top: at(s * len) }; }
+  for (const s of towers) {
+    const [x, z, a] = walk(s * len), y = at(s * len), top = y + Math.min(0.1, len * 0.085);
+    for (const k of [-1, 1]) yield { x: x - Math.sin(a) * width * 0.6 * k, z: z + Math.cos(a) * width * 0.6 * k, a, w: 0.006, d: 0.004, h: top, lift: 0, top };
+    yield { x, z, a, w: 0.005, d: width * 1.2, h: 0.004, lift: top - 0.006, top };
+    // suspension cable as short sagging pieces
+    const reach = 0.26 * len, m = 7;
+    for (const side of [-1, 1]) for (let j = 0; j < m; j++) {
+      const f0 = j / m, f1 = (j + 1) / m, c = (f0 + f1) / 2, q = s * len + side * c * reach; if (q < 0 || q > len) continue;
+      const [cx, cz, ca] = walk(q), hgt = (top - y) * (1 - c) ** 2;
+      for (const k of [-1, 1]) yield { x: cx - Math.sin(ca) * width * 0.55 * k, z: cz + Math.cos(ca) * width * 0.55 * k, a: ca, w: 0.0008, d: 0.0008, h: hgt, lift: at(q), top };
+    }
+  }
+}
