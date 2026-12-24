@@ -172,6 +172,7 @@ export const SK = {
   "the ground": "zo zeme",
   "This browser can’t record video. Save a picture instead.": "Tento prehliadač nevie nahrávať video. Uložte si namiesto toho obrázok.",
   "Recording. Press Esc to stop.": "Nahráva sa. Zastavíte klávesom Esc.",
+  "Recording. Tap the picture to stop.": "Nahráva sa. Zastavíte ťuknutím na obraz.",
   "Video saved.": "Video je uložené.",
   "The recording failed. Try saving a picture instead.": "Nahrávanie zlyhalo. Skúste namiesto toho uložiť obrázok.",
   "{what}, {km} wide": "{what}, šírka {km}",

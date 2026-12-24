@@ -57,6 +57,7 @@ body:is([data-mode=impact], [data-mode=street], [data-mode=compare], [data-mode=
 .tools { position: fixed; right: var(--edge); top: 22px; display: flex; gap: 20px; font-size: 14px; color: var(--iron); }
 .tools button:hover, .tools button[aria-pressed=true] { color: var(--nickel); }
 .tools button[aria-pressed=true] { text-decoration: underline; text-decoration-color: var(--olivine); text-decoration-thickness: 2px; text-underline-offset: 6px; }
+#lang abbr { display: none; }
 body:not([data-mode=impact], [data-mode=compare]) #zones, body[data-mode=globe] #night { display: none; }
 
 /* What someone on the ground is living through */
@@ -194,7 +195,7 @@ body:not([data-mode=loading]) #status { bottom: auto; top: 62px; }
 
 dialog { margin: auto; width: min(560px, calc(100vw - 32px)); max-height: 86vh; border: 0; padding: 30px 34px; background: #0e151b; color: var(--nickel); }
 dialog::backdrop { background: rgb(2 4 7 / .66); }
-dialog h2 { font: 560 28px/1.1 Anybody, sans-serif; font-stretch: 90%; }
+dialog h2 { font: 560 28px/1.1 Anybody, sans-serif; font-stretch: 90%; } dialog h2:focus-visible { outline: 0; }
 dialog h3 { font-size: 15px; margin-top: 20px; }
 dialog p { margin-top: 12px; }
 dialog ul { margin-top: 6px; padding-left: 18px; font-size: 14px; color: #c4cccf; }
@@ -215,11 +216,12 @@ dialog form { margin-top: 24px; display: flex; }
 }
 @media (max-height: 700px) and (min-width: 721px) { body[data-mode=aim] #places { display: none; } }
 @media (max-width: 1300px) { .marks .minor { display: none; } }
+@media (max-width: 860px) { .tools { gap: 14px; } #lang span { display: none; } #lang abbr { display: inline; } }
 @media (max-width: 720px) {
   :root { --edge: 16px; }
   header { top: 14px; width: calc(100% - 32px); }
   h1 { font-size: 20px; }
-  .tools { top: 14px; gap: 11px; font-size: 13px; }
+  .tools { top: 14px; gap: 11px; font-size: 13px; } .tools button { padding: 8px 0; margin: -8px 0; }
   #mesh, #motion { display: none; }
   .find, body:not([data-mode=globe]) .find { width: 100%; margin-top: 14px; } .find input { font-size: 16px !important; }
   body:is([data-mode=impact], [data-mode=compare]) :is(#night, #about) { display: none; } #farBox { order: -1; } .replay .main { order: 2; }
@@ -250,5 +252,7 @@ dialog form { margin-top: 24px; display: flex; }
 }
 @media (max-height: 860px) and (min-width: 721px) { .lead { margin-top: 18px; font-size: 36px; } .find { margin-top: 14px; } #places { margin-top: 16px; } body[data-mode=globe] #places button { font-size: 16px; padding: 3px 0; } #stories { margin-top: 14px; } #stories button { padding: 2px 0; } }
 @media (max-height: 640px) and (min-width: 721px) { #stories { display: none; } #report { max-height: calc(100vh - 210px); } .lead { font-size: 28px; margin-top: 14px; } #places { margin-top: 12px; } #places button { font-size: 15px; padding: 3px 0; } }
+@media (max-width: 380px) { h1 { font-size: 18px; } }
+@media (max-width: 350px) { h1 { font-size: 16px; } .tools { gap: 8px; font-size: 12px; } }
 @media (max-width: 720px) and (max-height: 740px) { body[data-mode=aim] .note { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

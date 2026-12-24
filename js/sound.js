@@ -37,6 +37,6 @@ export class Sound {
     if (!this.ctx || !this.on) return; const c = this.ctx, n = Math.round(14 * amount);
     for (let i = 0; i < n; i++) { const t = c.currentTime + 0.05 + Math.random() ** 2 * 1.6, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.white; f.type = 'bandpass'; f.frequency.value = 2800 + Math.random() * 5200; f.Q.value = 18; g.gain.setValueAtTime(0.5 * amount * Math.random(), t); g.gain.exponentialRampToValueAtTime(0.0005, t + 0.09 + Math.random() * 0.25); s.connect(f).connect(g).connect(this.out); s.start(t, Math.random() * 3, 0.4); }
   }
-  /** An audio track for recordings, or null. */
-  track() { if (!this.ctx || !this.on) return null; this.stream ??= this.ctx.createMediaStreamDestination(); this.tap.connect(this.stream); return this.stream.stream.getAudioTracks()[0]; }
+  /** An audio track for recordings, or null. A paused one would keep Safari's recorder waiting for ever. */
+  track() { if (!this.on || this.ctx?.state !== 'running') return null; this.stream ??= this.ctx.createMediaStreamDestination(); this.tap.connect(this.stream); return this.stream.stream.getAudioTracks()[0]; }
 }

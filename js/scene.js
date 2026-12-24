@@ -432,19 +432,20 @@ export class World {
     } catch { here(); }
   }
   get reach() { return this.rock.geometry.userData.reach ?? 1.1; }
-  /** Small studio pictures of rocks: [{ shape, material, tint }] in, one canvas each out. */
+  /** Small studio pictures of rocks: [{ shape, material, tint }] in, one canvas each out.
+   *  Drawn at twice the size and averaged down, because phones can't multisample float targets. */
   async *portraits(list, size = 200) {
-    const r = this.renderer, u = this.rock.material.uniforms, U = this.U, rt = new T.WebGLRenderTarget(size, size, { type: T.FloatType, samples: 4 }), cam = new T.PerspectiveCamera(20, 1, 0.1, 50), px = new Float32Array(size * size * 4), sun = V(-0.55, 0.62, 0.56).normalize();
+    const r = this.renderer, u = this.rock.material.uniforms, U = this.U, n = size * 2, rt = new T.WebGLRenderTarget(n, n, { type: T.FloatType, minFilter: T.NearestFilter, magFilter: T.NearestFilter }), cam = new T.PerspectiveCamera(20, 1, 0.1, 50), px = new Float32Array(n * n * 4), sun = V(-0.55, 0.62, 0.56).normalize();
     for (const q of list) {
       const own = this.shapes.get(q.shape), g = own ?? this.shapeOf(q.shape, sculpt(q.shape, 44)); if (!own) this.shapes.delete(q.shape);
       const mesh = new T.Mesh(g, this.rock.material), scene = new T.Scene(); mesh.rotation.set(0.12, 0.45, 0.06); mesh.frustumCulled = false; scene.add(mesh); mesh.updateMatrixWorld(true);
       cam.position.set(0, 1.1, g.userData.reach * 6.4); cam.lookAt(0, 0, 0); cam.updateMatrixWorld(true);
       const keep = [u.uTintA.value.clone(), u.uTintB.value.clone(), u.uMetal.value, u.uIce.value, u.uHeat.value, U.uSun.value, u.uRot.value.clone(), r.getClearAlpha()];
       this.paint(ROCKS[q.material], q.tint); u.uHeat.value = 0; U.uSun.value = sun; u.uRot.value.setFromMatrix4(mesh.matrixWorld);
-      r.setRenderTarget(rt); r.setClearColor(0, 0); r.clear(); r.render(scene, cam); r.readRenderTargetPixels(rt, 0, 0, size, size, px); r.setRenderTarget(null);
+      r.setRenderTarget(rt); r.setClearColor(0, 0); r.clear(); r.render(scene, cam); r.readRenderTargetPixels(rt, 0, 0, n, n, px); r.setRenderTarget(null);
       u.uTintA.value.copy(keep[0]); u.uTintB.value.copy(keep[1]); u.uMetal.value = keep[2]; u.uIce.value = keep[3]; u.uHeat.value = keep[4]; U.uSun.value = keep[5]; u.uRot.value.copy(keep[6]); r.setClearColor(0, keep[7]); if (!own) g.dispose();
       const c = document.createElement('canvas'); c.width = c.height = size; const x = c.getContext('2d'), im = x.createImageData(size, size);
-      for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) { const a = ((size - 1 - j) * size + i) * 4, b = (j * size + i) * 4, w = px[a + 3]; for (let k = 0; k < 3; k++) im.data[b + k] = 255 * (1 - Math.exp(-Math.max(0, px[a + k] / (w || 1)) * 0.95)) ** (1 / 2.2); im.data[b + 3] = 255 * w; }
+      for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) { const a = ((n - 2 - 2 * j) * n + 2 * i) * 4, b = (j * size + i) * 4, mean = k => (px[a + k] + px[a + 4 + k] + px[a + n * 4 + k] + px[a + n * 4 + 4 + k]) / 4, w = mean(3); for (let k = 0; k < 3; k++) im.data[b + k] = 255 * (1 - Math.exp(-Math.max(0, mean(k) / (w || 1)) * 0.95)) ** (1 / 2.2); im.data[b + 3] = 255 * w; }
       x.putImageData(im, 0, 0); yield c; await new Promise(d => setTimeout(d));
     }
     rt.dispose();

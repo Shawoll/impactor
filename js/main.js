@@ -363,13 +363,13 @@ const fileName = ext => `impactor-${state.loc.name.normalize('NFD').replace(/[\u
 const brief = t => { say(t); setTimeout(() => { if ($('status').textContent === t) say(''); }, 3500); };
 async function record() {
   $('shareBox').close(); if (!Capture.canRecord) { brief(t('This browser can’t record video. Save a picture instead.')); return; }
-  body.classList.add('recording'); say(t('Recording. Press Esc to stop.')); let quit = false; const esc = e => { if (e.key === 'Escape') quit = true; }; addEventListener('keydown', esc);
+  body.classList.add('recording'); const touch = matchMedia('(hover: none)').matches; say(touch ? t('Recording. Tap the picture to stop.') : t('Recording. Press Esc to stop.')); let quit = false; const esc = e => { if (e.key === 'Escape') quit = true; }, tapped = () => { quit = true; }; addEventListener('keydown', esc); if (touch) $('view').addEventListener('click', tapped);
   try {
-    sound.wake(); if (voyage.after) { voyage.after.x = 0; voyage.after.on = true; } else { if (street) street.p = 0; else { u = 0; world.touched = false; } playing = true; } await capture.start(captionText, sound.track());
+    sound.wake(); if (sound.on) await Promise.race([sound.ctx?.resume(), wait(300)]); if (voyage.after) { voyage.after.x = 0; voyage.after.on = true; } else { if (street) street.p = 0; else { u = 0; world.touched = false; } playing = true; } await capture.start(captionText, sound.track());
     while ((voyage.after ? voyage.after.on : playing) && !quit) await wait(120); if (!quit) await wait(900);
     const blob = await capture.stop(); await hand(blob, fileName(blob.type.includes('mp4') ? 'mp4' : 'webm')); brief(t('Video saved.'));
   } catch (e) { console.error(e); capture.rec = null; brief(t('The recording failed. Try saving a picture instead.')); }
-  finally { removeEventListener('keydown', esc); body.classList.remove('recording'); $('play').textContent = t('Replay'); }
+  finally { removeEventListener('keydown', esc); $('view').removeEventListener('click', tapped); body.classList.remove('recording'); $('play').textContent = t('Replay'); }
 }
 
 // ---- Labels that follow the 3D view ----
@@ -383,7 +383,7 @@ function labels() {
 function moveLabels() {
   if (!tags.length) return;
   const place = (el, p) => { el.style.visibility = p ? 'visible' : 'hidden'; if (p) el.style.transform = `translate(${p[0].toFixed(1)}px, ${p[1].toFixed(1)}px)`; };
-  if (body.dataset.mode === 'globe') world.markers().forEach((p, i) => place(tags[i], p));
+  if (body.dataset.mode === 'globe') { const top = innerWidth > 720 ? 0 : document.querySelector('header').getBoundingClientRect().bottom + 12; world.markers().forEach((p, i) => place(tags[i], p && p[1] > top ? p : null)); }
   else if (sim && tags.length) {
     const front = world.U.uShockR.value, face = Math.PI / 2 - world.cam.az, used = [], wide = innerWidth > 720;
     const right = wide ? innerWidth - 366 : innerWidth - 8, low = wide ? innerHeight - 170 : $('report').getBoundingClientRect().top - 12;
@@ -428,7 +428,7 @@ function wire() {
   $('night').onclick = () => { state.night = !state.night; world.night = state.night; $('night').setAttribute('aria-pressed', state.night); remember(); };
   for (const e of ['pointerup', 'keydown']) addEventListener(e, () => sound.wake(), { once: true, capture: true });   // start sound early, not in the middle of a drop
   $('sound').setAttribute('aria-pressed', sound.on); $('sound').onclick = () => { sound.toggle(!sound.on); store.set('sound', sound.on ? 'on' : 'off'); $('sound').setAttribute('aria-pressed', sound.on); };
-  $('home').onclick = goHome; $('lang').onclick = () => setLang(sk ? 'en' : 'sk'); $('lang').textContent = sk ? 'English' : 'Slovensky'; $('lang').lang = sk ? 'en' : 'sk';
+  $('home').onclick = goHome; $('lang').onclick = () => setLang(sk ? 'en' : 'sk'); $('lang').innerHTML = sk ? '<span>English</span><abbr>EN</abbr>' : '<span>Slovensky</span><abbr>SK</abbr>'; $('lang').ariaLabel = sk ? 'English' : 'Slovensky'; $('lang').lang = sk ? 'en' : 'sk';
   $('mesh').onclick = e => { const on = world.U.uMesh.value ? 0 : 1; world.U.uMesh.value = on; e.target.setAttribute('aria-pressed', !!on); };
   $('zones').onclick = e => { showZones = !showZones; world.U.uRings.value = showZones ? 1 : 0; e.target.setAttribute('aria-pressed', showZones); };
   const motion = () => { $('motion').setAttribute('aria-pressed', !reduced); world.reduced = reduced; };
@@ -491,7 +491,7 @@ function loop(now) {
     frameStreet();
   } else if (world.fx && (m === 'impact' || two)) {
     if (playing) { u = Math.min(1, u + dt / DURATION); if (u >= 1) { playing = false; $('play').textContent = t('Replay'); } }
-    if (!two) world.setTime(at(u), u); showTime(); const t = at(u); sound.set(playing ? { rumble: Math.exp(-u * 3.2) * 0.8, roar: Math.exp(-u * 6) * 0.6, wind: 0.12 * (1 - u) } : {});
+    if (!two) world.setTime(at(u), u); showTime(); sound.set(playing ? { rumble: Math.exp(-u * 3.2) * 0.8, roar: Math.exp(-u * 6) * 0.6, wind: 0.12 * (1 - u) } : {});
     if (!world.touched) world.goal = { view: two ? world.splitView(u) : world.playView(u), rate: 4 };
   } else sound.set(m === 'fall' ? { roar: 0.75, wind: 0.5 } : {});
   world.render(now, at0(), u); if (world.space.on) voyage.tags(); capture.frame(); moveLabels(); requestAnimationFrame(loop);

@@ -25,7 +25,7 @@ export class Capture {
     this.rec = { r, frame: () => this.paint(g, w, h, text()), done: new Promise((ok, no) => { r.onstop = () => ok(new Blob(parts, { type: type.split(';')[0] })); r.onerror = e => no(e.error ?? new Error('Recording failed')); }) };
     this.rec.frame(); r.start(500);
   }
-  async stop() { const q = this.rec; this.rec = null; if (!q) return null; if (q.r.state !== 'inactive') q.r.stop(); return q.done; }
+  async stop() { const q = this.rec; this.rec = null; if (!q) return null; if (q.r.state !== 'inactive') q.r.stop(); return Promise.race([q.done, new Promise((_, no) => setTimeout(() => no(new Error('The recorder never finished')), 8000))]); }
   /** Call straight after drawing, while the frame is still there. */
   frame() { if (this.want) { const f = this.want; this.want = null; f(); } this.rec?.frame(); }
 }
