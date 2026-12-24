@@ -71,6 +71,7 @@ Push this folder to a repository, then choose **Settings > Pages > Deploy from a
 | `assets/` | Baked imagery, elevation, buildings, streets and population |
 | `vendor/three.min.js` | The parts of three.js r187 that are used, bundled |
 | `tools/build_assets.py`, `tools/build_bridges.mjs` | Rebuild `assets/` from public sources |
+| `AGENTS.md`, `js/AGENTS.md` | Notes for coding agents: commands, rules, architecture. Each `CLAUDE.md` only points to them |
 
 ## Add a place
 
