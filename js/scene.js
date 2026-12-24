@@ -11,6 +11,7 @@ import { dress, styleOf } from './city.js';
 import { toLatLon } from './geo.js';
 import { windSpeed } from './physics.js';
 import { scar } from './land.js';
+import { broadTree, firTree } from './trees.js';
 
 const R = 6371, RAD = Math.PI / 180, CITY = 4.7;
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -48,6 +49,8 @@ const TIERS = [
   { dpr: 2, samples: 4, vol: 2, steps: 52, mesh: 2, city: 1, trees: 1, rocks: 1, shadow: 4096 },
 ];
 const MESH = [[420, 380], [640, 540], [860, 760]];
+// How many trees there are, and which share of them, the nearest, is drawn in detail: out to about 130, 190 and 230 m
+const TREES = 44000, NEAR = [0.016, 0.029, 0.04];
 
 export class World {
   constructor(canvas, { reducedMotion = false } = {}) {
@@ -157,7 +160,15 @@ export class World {
       m.visible = false; return m;
     };
     this.boxes = solid(G.buildingVert, G.buildingFrag, G.buildingShadowVert); this.houses = solid(G.buildingVert, G.buildingFrag, G.buildingShadowVert);
-    this.trees = solid(G.treeVert, G.treeFrag, G.treeShadowVert); this.trees.geometry = this.trees.shade.geometry = treeGeometry(44000);
+    this.trees = solid(G.treeVert, G.treeFrag, G.treeShadowVert); this.trees.geometry = this.trees.shade.geometry = treeGeometry(TREES);
+    for (const m of [this.trees, this.trees.shade]) Object.assign(m.material.uniforms, { uNear: { value: 0 }, uSway: { value: 0 } });
+    // The same trees in detail, for whoever stands among them. The field is centred on them, so the first random number tells how near a tree is
+    this.nearTrees = [firTree(), broadTree()].map((shape, i) => {
+      const g = new T.InstancedBufferGeometry(), all = this.trees.geometry.getAttribute('iT').array, mine = []; for (let k = 0; k < TREES; k++) if (all[k * 4] < NEAR[2] && ((all[k * 4 + 3] * 7) % 1 <= 0.33 ? 0 : 1) === i) mine.push(k);
+      g.setAttribute('position', new T.BufferAttribute(shape.position, 3)); g.setAttribute('normal', new T.BufferAttribute(shape.normal, 3)); g.setAttribute('aLeaf', new T.BufferAttribute(shape.leaf, 4)); g.setIndex(shape.index);
+      g.setAttribute('iT', new T.InstancedBufferAttribute(new Float32Array(mine.flatMap(k => [...all.subarray(k * 4, k * 4 + 4)])), 4)); g.userData.order = mine; g.instanceCount = mine.length;
+      const m = this.add(g, this.mat(pre + G.nearTreeVert, withShadow(G.nearTreeFrag), { side: T.DoubleSide }, { uNear: { value: 0 }, uSway: { value: this.reduced ? 0 : 1 } }, T.RawShaderMaterial), -2); m.visible = false; return m;
+    });
 
     this.traffic = new Traffic(this.tier ? 10000 : 3200); const cg = new T.InstancedBufferGeometry(), n0 = BOX.pos.length, body = new Float32Array(n0 * 2), bn = new Float32Array(n0 * 2), at = n0 / 3;
     BOX.pos.forEach((v, i) => { const y = i % 3 === 1; body[i] = y ? v * 0.6 : v; body[n0 + i] = y ? 0.61 + v * 0.39 : v; }); bn.set(BOX.nor); bn.set(BOX.nor, n0);
@@ -524,6 +535,7 @@ export class World {
   }
   /** The land some time after the impact. `s` comes from chronicle(); null shows it as it was before. */
   setAge(land, s) {
+    const o = this.obs; if (o?.rim) { o.ground = s ? mix(o.young, o.old, s.erode) : o.before; o.eye = s ? o.height : Math.max(0.05, o.height); this.plant(o); }   // before the impact, a little above the roofs
     const f = this.fx, U = this.U, { cr, sim } = f, key = s ? `${s.erode.toFixed(3)} ${s.green.toFixed(2)} ${s.gone.toFixed(2)} ${sim.seed}` : 'before', dirty = this.shadowDirty || this.aged !== key; this.aged = key; this.setTime(f.endT, 1); this.farK = 0;
     U.uFire.value = U.uMelt.value = U.uDust.value = U.uRings.value = 0; U.uReentry.value.set(0, 0); U.uFlashCol.value.set(0, 0, 0); this.volume.uniforms.uBound.value.w = 0; this.shadowDirty = dirty;
     for (const m of [this.rubble, this.puffs, this.smoke, this.ejecta, this.dome]) m.visible = false;
@@ -694,15 +706,44 @@ export class World {
     return o;
   }
   enterStreet(o, sim) {
-    this.leaveStreet(); const d = this.place, t = o.km / R; this.obs = o; this.bindPlace(d);
+    this.leaveStreet(); const d = this.place; this.obs = o; this.bindPlace(d);
     // up1: where to look once the flash is over. Keeps the cloud in view, unless it is almost overhead
     o.ground = Math.max(0, this.heightAt(d, o.x, o.z)); o.eye = o.roof ? o.roof + 0.0021 : 0.0022; o.yaw = 0; o.pitch = o.up0 = sim.airburst ? clamp(Math.atan2(sim.burstHeight / 1000, o.km) - 0.2, 0.1, 1.15) : 0.1; const rise = sim.airburst ? Math.atan2(sim.burstHeight / 1000, o.km) : 0; o.up1 = rise < 0.95 ? clamp(rise - 0.42, 0.1, 0.28) : 0.1; o.fov = 58;
-    o.up = V(Math.sin(t) * o.x / (o.km || 1), Math.cos(t), Math.sin(t) * o.z / (o.km || 1)); o.at = onSphere(o.x, o.z, o.ground);
-    o.fwd = V(0, 0, 0).sub(o.at); if (o.km < 0.01) o.fwd.set(0, 0, -1); o.fwd.addScaledVector(o.up, -o.fwd.dot(o.up)).normalize(); o.side = V().crossVectors(o.fwd, o.up);
+    this.plant(o);
     if (o.list.length) { o.gpu = this.cityGeometry(o.list, o.bridges, d); this.showCity(o.gpu); } else this.hasCity = false;
-    const U = this.U; U.uObsOn.value = 1; U.uObsP.value.set(o.x, o.z); U.uObsM.value.setFromMatrix4(new T.Matrix4().makeRotationFromQuaternion(new T.Quaternion().setFromUnitVectors(V(0, 1, 0), o.up)));
-    U.uTreeC.value.set(o.x, o.z, 1.7); this.patchGoal = [...this.levels]; this.patch = [...this.levels];
+    this.gather(o); this.patchGoal = [...this.levels]; this.patch = [...this.levels];
     this.clearImpact(); this.prepare(sim); this.goal = null; this.shadowDirty = true;
+  }
+  /** Put someone's feet on the ground, facing the target. */
+  plant(o) {
+    const t = o.km / R; o.up = V(Math.sin(t) * o.x / (o.km || 1), Math.cos(t), Math.sin(t) * o.z / (o.km || 1)); o.at = onSphere(o.x, o.z, o.ground);
+    o.fwd = V(0, 0, 0).sub(o.at); if (o.km < 0.01) o.fwd.set(0, 0, -1); o.fwd.addScaledVector(o.up, -o.fwd.dot(o.up)).normalize(); o.side = V().crossVectors(o.fwd, o.up);
+  }
+  /** Fine ground and trees around someone instead of around the target. */
+  gather(o) {
+    const U = this.U; U.uObsOn.value = 1; U.uObsP.value.set(o.x, o.z); U.uObsM.value.setFromMatrix4(new T.Matrix4().makeRotationFromQuaternion(new T.Quaternion().setFromUnitVectors(V(0, 1, 0), o.up))); U.uTreeC.value.set(o.x, o.z, 1.7);
+  }
+  /** The land exactly as the shaders shape it, `n` bearings by `m` distances. x is in crater radii, 0 under water. */
+  survey(n, m, ...grid) {
+    this.surveyor ??= this.mat(G.quadVert, G.surveyFrag, { depthTest: false, depthWrite: false, blending: T.NoBlending }, { uGrid: { value: new T.Vector4() } }); this.surveyor.uniforms.uGrid.value.set(...grid);
+    const rt = new T.WebGLRenderTarget(n, m, { depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter }), px = new Uint8Array(n * m * 4);
+    this.pass(this.surveyor, rt); this.renderer.readRenderTargetPixels(rt, 0, 0, n, m, px); this.renderer.setRenderTarget(null); rt.dispose();
+    return (i, j) => { const k = (j * n + i) * 4; return { h: (px[k] * 65536 + px[k + 1] * 256 + px[k + 2]) / 16777215 * 16 - 1, x: px[k + 3] ? 0.8 + px[k + 3] / 255 * 0.4 : 0 }; };
+  }
+  /** Stand where the most of the crater can be seen. The rim wears down in a straight line with uLand.x, so two heights are enough for all ages. */
+  enterRim() {
+    this.leaveStreet(); const f = this.fx, U = this.U, cr = f.cr, N = 48, M = 128, r0 = cr * 0.55, dr = cr * 0.95 / (M - 1), eye = 0.0075 + 0.005 * Math.max(0, cr - 5), was = [U.uCr.value.w, U.uLand.value.x, U.uExag.value, U.uLake.value.x];
+    U.uCr.value.w = U.uExag.value = 1; if (!U.uBreach.value.w) U.uLake.value.x = -1e3; U.uPatch.value.set(...this.levels);
+    const ages = [0, 1].map(old => { U.uLand.value.x = old; return this.survey(N, M, 0, 2 * Math.PI / N, r0, dr); }); let a = 0, r = cr, best = -1e9;
+    for (let i = 0; i < N; i++) for (let j = 40; j < M; j++) {
+      const p = ages[0](i, j); if (!(p.x > 0.972 && p.x < 1.006)) continue;
+      // How steeply one can look down before the ground gets in the way, at the worst of times, and how high it is
+      let down = 9; for (const g of ages) { const top = g(i, j).h + eye; let up = -9; for (let k = Math.max(0, j - 40); k < j; k++) up = Math.max(up, (g(i, k).h - top) / ((j - k) * dr)); down = Math.min(down, -up); }
+      const score = Math.min(down, 0.5) + 0.35 * (p.h - this.U.uBase.value) / (U.uCr.value.z + 0.01); if (score > best) { best = score; a = i / N * 2 * Math.PI; r = r0 + dr * j; }
+    }
+    const at = old => { U.uLand.value.x = old; return this.survey(1, 1, a, 0, r, 0)(0, 0).h; }, o = this.obs = { rim: true, x: r * Math.cos(a), z: r * Math.sin(a), km: r, young: at(0), old: at(1), yaw: 0, fov: 58, height: eye };   // the largest craters only show from higher up
+    [U.uCr.value.w, U.uLand.value.x, U.uExag.value, U.uLake.value.x] = was;
+    o.before = Math.max(0, this.heightAt(this.place, o.x, o.z)); o.ground = o.young; o.pitch = -clamp(Math.atan2(U.uCr.value.y, cr) * 0.75, 0.06, 0.32); this.plant(o); this.gather(o); this.aged = 'moved'; this.goal = null;
   }
   leaveStreet() {
     const o = this.obs; if (!o) return; const U = this.U; this.obs = null; U.uObsOn.value = 0; U.uTreeC.value.set(0, 0, 2.6); U.uGust.value = U.uSear.value = 0; this.rock.visible = this.trail.visible = false; this.rock.material.uniforms.uHeat.value = 0;
@@ -816,7 +857,7 @@ export class World {
     // Dusk falls when a place is chosen at night; the globe itself is always shown in daylight
     const dark = this.night && (this.place && this.heading) ? 1 : 0; this.nightK += clamp(dark - this.nightK, -dt * 1.4, dt * 1.4);
     const nk = ease(this.nightK); this.sun.lerpVectors(DAY, NIGHT, nk).normalize(); U.uNight.value = step(0.45, 1, nk);
-    const I = this.insetNow, ik = 1 - Math.exp(-dt * 5); for (const k in I) I[k] = mix(I[k], this.override || this.obs || this.split || this.space.on === 'near' ? 0 : this.inset[k], ik);
+    const I = this.insetNow, ik = 1 - Math.exp(-dt * 5); for (const k in I) I[k] = mix(I[k], this.override || (this.obs && !this.obs.rim) || this.split || this.space.on === 'near' ? 0 : this.inset[k], ik);
     if (this.shake > 0.01) this.shake *= Math.exp(-dt * 1.6);
     if (this.flash > 0.002) this.flash *= Math.exp(-dt * 2.6); else this.flash = 0;
     if (this.space.on) { this.space.render(dt); return; }
@@ -833,7 +874,9 @@ export class World {
     // Biggest buildings come first, so distant views can simply stop early
     const share = q.city * (o ? 1 : mix(1, 0.2, step(6, 40, cam.dist))) * (this.split ? 0.7 : 1);
     for (const m of [this.boxes, this.houses]) { m.visible = m.shade.visible = this.hasCity && close && m.geometry.userData.n > 0; if (m.visible) m.geometry.instanceCount = Math.ceil(m.geometry.userData.n * share); }
-    this.trees.visible = this.trees.shade.visible = this.patch[0] > 0.02 && (o || cam.dist < 26); if (this.trees.visible) this.trees.geometry.instanceCount = Math.round(44000 * q.trees * (o ? 1 : mix(1, 0.4, step(5, 26, cam.dist))));
+    this.trees.visible = this.trees.shade.visible = this.patch[0] > 0.02 && (o || cam.dist < 26); if (this.trees.visible) this.trees.geometry.instanceCount = Math.round(TREES * q.trees * (o ? 1 : mix(1, 0.4, step(5, 26, cam.dist))));
+    const detail = this.trees.visible && o ? NEAR[this.tier] : 0; this.trees.material.uniforms.uNear.value = detail;
+    for (const m of this.nearTrees) { m.visible = detail > 0; if (detail) { m.material.uniforms.uNear.value = detail; const w = m.geometry.userData.order, last = w.findIndex(k => k >= this.trees.geometry.instanceCount); m.geometry.instanceCount = last < 0 ? w.length : last; } }
 
     this.cars.visible = !!this.traffic.n && !this.aged && close && !this.split && U.uStC.value.w > 0.5;
     if (this.cars.visible) { this.traffic.step(this.reduced ? 0 : dt, !(this.fx && this.simTime >= 0)); this.carPos.clearUpdateRanges(); if (this.traffic.fresh) this.traffic.fresh = false; else this.carPos.addUpdateRange(0, this.traffic.n * 4); this.carPos.needsUpdate = true; this.cars.geometry.instanceCount = this.traffic.all; this.cars.material.uniforms.uCarOn.value.y = this.fx && this.simTime >= 0 ? 0.7 : 1; }
@@ -894,7 +937,7 @@ export class World {
     const r = this.renderer, c = this.camera, U = this.U, o = this.obs, C = o ? o.at : V(0, U.uBase.value, 0);
     U.uShadowM.value.multiplyMatrices(this.shadowBase, new T.Matrix4().makeTranslation(-C.x, -C.y, -C.z));
     // While the city falls its shadows change all the time. From far away a few updates a second look the same.
-    const now = performance.now(), wait = o || this.split || !this.fx ? 0 : clamp((this.cam.dist - 4) * 12, 0, 200);
+    const now = performance.now(), wait = o?.rim ? 150 : o || this.split || !this.fx ? 0 : clamp((this.cam.dist - 4) * 12, 0, 200);
     if (U.uShadowOn.value && this.shadowDirty && now - (this.shaded ?? 0) >= wait) {
       this.shaded = now;
       r.setRenderTarget(this.split?.[side].shadow ?? this.shadowRT); r.clear(); r.render(this.shadowScene, c); this.shadowDirty = false;

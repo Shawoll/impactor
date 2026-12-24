@@ -7,7 +7,7 @@ Drop an asteroid on Earth and watch what it does. Pick a listed place, search fo
 - **Compare:** two impacts side by side, at the same scale and the same moment.
 - **Try to stop it:** choose how much warning you get and send probes, a nuclear blast or a gravity tractor, or move people away. It may miss, come down somewhere else, or still hit.
 - **See its path:** the real orbit of each known object round the Sun, with dates.
-- **Days and years after:** how the land changes, from bare rubble to a lake, a bay or a dry hollow, forest and worn-down rims fifty thousand years on. Every drop leaves a different scar, and one button shows the land as it was. For large impacts there is also the whole Earth: the tsunami crossing the ocean, dust, cold and recovery.
+- **Days and years after:** how the land changes, from bare rubble to a lake, a bay or a dry hollow, forest and worn-down rims fifty thousand years on. Every drop leaves a different scar, and one button shows the land as it was. Watch it from above or from the crater rim. For large impacts there is also the whole Earth: the tsunami crossing the ocean, dust, cold and recovery.
 - **It really happened:** Chelyabinsk, Tunguska, Meteor Crater and Chicxulub, told step by step.
 - **Share:** copy a link, save a picture or record a video.
 - **English and Slovak:** follows the browser's language, with a switch at the top. `?lang=sk` or `?lang=en` forces one.
@@ -54,6 +54,7 @@ Push this folder to a repository, then choose **Settings > Pages > Deploy from a
 | `js/city-worker.js`, `js/mvt.js` | Fetch and unpack OpenStreetMap buildings and streets, and draw the street map, off the main thread |
 | `js/city.js` | Setbacks, roofs, courtyards, gabled houses and bridges, by regional building style |
 | `js/traffic.js` | Cars on the real streets, moving and parked (decorative: their number and speed are invented) |
+| `js/trees.js` | The trees near someone on the ground: trunk, branches and leaves (invented shapes) |
 | `js/land.js` | The land after an impact: the one-off shape of each scar, and what changes over fifty thousand years |
 | `js/people.js` | Population around any point, town search |
 | `js/sound.js`, `js/media.js` | Synthesised sound; pictures and video |

@@ -25,9 +25,13 @@ Everything after the impact is a **pure function of time**, so the visitor can d
 - `world.setAge(land, s)` does the same for the years after. `land` comes from `world.ground(cr)`, `s` from `chronicle().state(seconds)` in `land.js`; `null` shows the land before the impact.
 - Randomness comes from the seed: `scar(seed, angle)` in `land.js`. The seed travels in the link, so the same link must always give the same scar. No `Math.random()` for anything that belongs to a scenario.
 
+- `world.obs` is someone standing on the ground: in the ground view (`enterStreet`) or on the crater rim (`enterRim`, `obs.rim`), where `setAge` lets them sink with the wearing rim.
+
+- Trees: `treeBody` in `shaders.js` decides where each one stands and what happened to it, for two sets of shapes. Someone on the ground gets the nearest few hundred in detail (`trees.js`, `world.nearTrees`, `NEAR` per tier); all others, and every shadow, use the simple crown (`treeGeometry`). A tree is drawn by exactly one of the two, split by `uNear`.
+
 ## Shaders
 
-- `SURFACE` in `shaders.js` holds `surfaceHeight`, the one height field shared by ground, buildings, trees, rubble, cars and shadows. Change the shape of the land there and everything standing on it follows.
+- `SURFACE` in `shaders.js` holds `surfaceHeight`, the one height field shared by ground, buildings, trees, rubble, cars and shadows. Change the shape of the land there and everything standing on it follows. JavaScript knows only the land before the impact (`heightAt`); `World.survey` reads the shaped land back from the shader. It stalls the graphics chip, so call it once, never per frame.
 - Uniforms used by several materials live in `World.U` and every material made with `World.mat()` shares them. A new uniform needs an entry in `U` and a declaration in the GLSL.
 - Whatever an impact sets has to be undone in `clearImpact()`; whatever `setAge` sets, in `young()`; and what must not leak between the two halves of a comparison, in `stage()`.
 - The ground shader is the most expensive thing on screen. Keep the early exits for pixels far from the crater, and use `craterNear` rather than `craterX` where only "in or near the crater" matters.

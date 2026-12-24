@@ -21,16 +21,16 @@ async function mosaic(url, z, lat0, lon0, cx, cz, half) {
   }
   x0 = Math.floor(x0); y0 = Math.max(0, Math.floor(y0)); x1 = Math.floor(x1); y1 = Math.min(n - 1, Math.floor(y1));
   const cols = x1 - x0 + 1, rows = y1 - y0 + 1, canvas = document.createElement('canvas'); canvas.width = cols * 256; canvas.height = rows * 256;
-  const g = canvas.getContext('2d', { willReadFrequently: url === TERRAIN }); const jobs = []; let good = 0;
+  const g = canvas.getContext('2d', { willReadFrequently: url === TERRAIN }); const jobs = []; let good = 0, lost = 0;
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) jobs.push([x, y]);
   const total = jobs.length;
   const run = async () => {
-    for (let j; (j = jobs.shift());) for (let attempt = 0; attempt < 2; attempt++) {
+    for (let j; lost <= total * 0.3 && (good || lost < 4) && (j = jobs.shift());) for (let attempt = 0; attempt < 2; attempt++) {      // too many gaps, or nothing at all so far: no use waiting for the rest
       try {
-        const r = await fetch(url(z, ((j[0] % n) + n) % n, j[1])); if (!r.ok) throw new Error(r.status);
+        const r = await fetch(url(z, ((j[0] % n) + n) % n, j[1]), { signal: AbortSignal.timeout?.(attempt ? 5000 : 8000) }); if (!r.ok) throw new Error(r.status);
         const b = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
         g.drawImage(b, (j[0] - x0) * 256, (j[1] - y0) * 256); b.close(); good++; break;
-      } catch { /* try once more, then leave a gap */ }
+      } catch { lost += attempt; /* try once more, then leave a gap */ }
     }
   };
   await Promise.all(Array.from({ length: 8 }, run));

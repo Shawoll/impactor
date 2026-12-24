@@ -4,7 +4,7 @@ import { tileXY, toLatLon } from './geo.js';
 
 let source = null;
 async function template() {
-  source ??= fetch('https://tiles.openfreemap.org/planet').then(r => { if (!r.ok) throw new Error(`OpenFreeMap: HTTP ${r.status}`); return r.json(); }).then(j => j.tiles[0]);
+  source ??= fetch('https://tiles.openfreemap.org/planet', { signal: AbortSignal.timeout?.(8000) }).then(r => { if (!r.ok) throw new Error(`OpenFreeMap: HTTP ${r.status}`); return r.json(); }).then(j => j.tiles[0]);
   try { return await source; } catch (e) { source = null; throw e; }
 }
 /** Everything within `reach` km of local point (cx, cz), in km around lat0, lon0. */
@@ -19,7 +19,7 @@ export async function cityAround({ lat0, lon0, cx = 0, cz = 0, reach = 3, cap = 
   const run = async () => {
     for (let j; (j = jobs.shift());) {
       try {
-        const r = await fetch(url.replace('{z}', z).replace('{x}', j[0]).replace('{y}', j[1])); if (r.status === 204 || r.status === 404) { ok++; continue; } if (!r.ok) continue;
+        const r = await fetch(url.replace('{z}', z).replace('{x}', j[0]).replace('{y}', j[1]), { signal: AbortSignal.timeout?.(8000) }); if (r.status === 204 || r.status === 404) { ok++; continue; } if (!r.ok) continue;
         const c = cityFromTile(new Uint8Array(await r.arrayBuffer()), z, j[0], j[1], lat0, lon0, cx, cz); ok++; for (const v of c.streets) streets.push(v);
         for (const b of c.buildings) if (Math.hypot(b.x - cx, b.z - cz) < reach) buildings.push(b);
         bridges.push(...c.bridges.filter(b => Math.hypot(b.line[0][0] - cx, b.line[0][1] - cz) < reach));

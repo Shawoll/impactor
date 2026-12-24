@@ -27,7 +27,7 @@ export function chronicle(sim, place, dead) {
   const c = sim.crater, E = sim.megatons, huge = E > 1e7 && !sim.airburst, { wet, frozen, sea } = place, deep = c?.depth ?? 0;
   const fillTime = clamp(deep / (10 * Math.max(wet, 0.1)), 3, 900), lakeMax = sea || frozen ? 0 : ease(0.3, 0.65, wet) * 0.88;
   const wear = (7000 + 26000 * (1 - wet)) * Math.max(1, Math.sqrt((c?.diameter ?? 1000) / 1500)), most = frozen ? 0 : 0.35 + 0.65 * ease(0.1, 0.6, wet);
-  const green = y => most * (huge ? ease(log(5), log(3000), log(y + 1e-6)) : ease(log(0.7), log(wet > 0.4 ? 90 : 300), log(y + 1e-6)));
+  const green = y => most * (huge ? ease(log(60), log(6000), log(y + 1e-6)) : ease(log(0.7), log(wet > 0.4 ? 90 : 300), log(y + 1e-6)));
   const state = s => { const y = s / YEAR; return { erode: 1 - Math.exp(-y / wear), green: green(y), scorch: Math.exp(-y / 3), gone: ease(log(15), log(700), log(y + 1e-6)), lake: sea ? 1 : lakeMax * (1 - Math.exp(-y / fillTime)) }; };
   /** Width and depth of the lake in metres. */
   const lake = s => { const q = state(s), d = deep * (1 - 0.45 * q.erode), w = q.lake * (d - (c?.rim ?? 0)); return w <= 1 ? null : { deep: w, wide: c.diameter * (c.complex ? 0.6 + 0.34 * w / d : Math.sqrt(w / d)) }; };
@@ -38,7 +38,7 @@ export function chronicle(sim, place, dead) {
     ev.push({ s: DAY, title: t('The first day'), text: sea ? t('The sea has broken through the rim and filled the hole. Where there was land, there is a round bay {wide} across.', size) : t('Where there was land, there is a hole {wide} across and {deep} deep. Broken rock covers everything around it.', size) });
     add(21 / 365, t('The smoke clears'), dead >= 100 ? t('The fires have burnt out. From the edge you can see for the first time how much is missing.') : t('The dust has settled. For the first time you can see the whole crater from the rim.'));
     add(1, t('Bare ground'), dead >= 100 ? t('Nothing grows on the rubble yet. Beyond it stand the ruins, and the first weeds between them.') : t('Nothing grows on the rubble yet. Rain washes the dust into the hollows.'));
-    if (!frozen && !huge) add(wet > 0.4 ? 9 : 40, t('First green'), wet > 0.4 ? t('Grass and young trees creep in from the edges. Seeds arrive with the wind and with birds.') : t('A few tough bushes take root where the rubble holds some moisture.'));
+    if (!frozen) add(huge ? 300 : wet > 0.4 ? 9 : 40, t('First green'), wet > 0.4 ? t('Grass and young trees creep in from the edges. Seeds arrive with the wind and with birds.') : t('A few tough bushes take root where the rubble holds some moisture.'));
     if (lakeMax > 0.05) { const at = Math.max(16, fillTime), l = lake(at * YEAR); add(at, t('A new lake'), t('Rain and groundwater have filled the crater. The lake is {wide} wide and up to {deep} deep.', { wide: dist(l.wide), deep: dist(l.deep) })); }
     else if (frozen) add(20, t('Snow moves in'), t('Snow and ice creep over the rim and begin to fill the hole.'));
     else if (!sea) add(20, t('A dry hollow'), t('It hardly ever rains here, so no lake forms. Dust and salt gather on the floor.'));

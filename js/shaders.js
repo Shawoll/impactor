@@ -191,12 +191,19 @@ export const earthFrag = /* glsl */`
 precision highp float; precision highp sampler3D;
 ` + SURFACE + LIGHTING + /* glsl */`
 uniform sampler2D uDayG, uNightT, uClouds, uC0, uC1, uC2;
-uniform vec3 uPin; uniform float uTrees, uCloud, uCamDist, uMelt, uHover, uRings, uMesh, uEjecta, uPix;
+uniform vec3 uPin; uniform float uTrees, uCloud, uCamDist, uMelt, uHover, uRings, uMesh, uEjecta, uPix, uObsOn; uniform vec2 uObsP;
 uniform vec3 uZoneCol[5];
 uniform vec2 uReentry;      // front radius, strength
 uniform sampler2D uSt; uniform vec4 uStC;   // street map: roads, greenery, main roads; centre, half width, strength
 in vec2 vP; in vec3 vW; in vec2 vCell;
 out vec4 outColor;
+/** Loose stones about s km apart: slope in xy, how much is stone in z, shade beside it in w. */
+vec4 stones(vec2 p, float s, float many, float pix){
+  float seen = smoothstep(0.22, 0.05, pix / s); if (seen <= 0.0) return vec4(0.0);
+  vec2 q = p / s; vec4 k = hash4(floor(q)); if (k.w > many) return vec4(0.0);
+  vec2 c = fract(q) - 0.5 - (k.xy - 0.5) * 0.44; float r = (0.07 + 0.2 * k.z * k.z) * (0.84 + 0.16 * cos(3.0 * atan(c.y, c.x + 1e-6) + k.x * 6.28)), y = length(c) / r;
+  return y < 1.0 ? vec4(-c / r * 1.15, 0.6 + 0.4 * k.x, 0.0) * seen : vec4(0.0, 0.0, 0.0, seen * smoothstep(1.25, 0.7, length(c + normalize(uSun.xz) * r * 0.75) / r));
+}
 
 /** Texture gradients that survive the seam at 180 degrees. */
 void equiGrad(vec2 a, out vec2 dx, out vec2 dy){
@@ -333,6 +340,17 @@ void main(){
   }
   if (uLake.w > 0.0) alb = mix(alb, vec3(0.78, 0.82, 0.87), uLake.w * hurt * smoothstep(0.75, 0.35, x * 0.35 + 0.3 * grain));
 
+  // Seen from the rim: grit, stones and tufts of grass around your feet
+  vec2 knob = vec2(0.0);
+  if (uObsOn > 0.0 && hurt > 0.02 && water < 0.5) {
+    float pix = max(length(gx), length(gy)), close = smoothstep(1.4, 0.1, length(cameraPosition - vW)) * hurt, bare = 1.0 - 0.75 * grow;
+    float grit = texture(uN, p * 23.0).g * 0.45 + texture(uN, p * 131.0).b * 0.35 + texture(uN, p * 690.0).g * 0.2;
+    vec4 st = stones(p, 0.0016, 0.75 * bare, pix) + stones(p + 7.3, 0.0061, 0.6 * bare, pix) + stones(p + 3.1, 0.014, 0.3 * bare, pix);
+    vec3 tuft = mix(vec3(0.13, 0.13, 0.055), vec3(0.05, 0.085, 0.025), smoothstep(0.4, 0.6, grit)) * mix(vec3(1.5, 1.15, 0.8), vec3(1.0), uLake.z);
+    alb = mix(alb, mix(alb, tuft, 0.7 * grow) * (0.35 + 1.3 * grit), close);
+    alb = mix(alb, vec3(0.2, 0.18, 0.16) * (0.5 + 0.9 * grit) * (0.7 + 0.5 * st.z), clamp(st.z, 0.0, 1.0) * close * 0.85) * (1.0 - 0.6 * min(st.w, 1.0) * close); knob = st.xy * close;
+  }
+
   // Ripples
   if (uCamDist < 9000.0) {
     float s = clamp(uCamDist * 0.05, 0.12, 60.0), f = smoothstep(9000.0, 1500.0, uCamDist);
@@ -340,7 +358,7 @@ void main(){
     hr = mix(hr, hr * water + rip.x * 0.09 * f, wet); ht = mix(ht, ht * water + rip.y * 0.09 * f, wet);
   }
 
-  vec3 n = normalize(up - er * hr - et * ht);
+  vec3 n = normalize(up - er * hr - et * ht - vec3(knob.x, 0.0, knob.y));
   vec3 v = normalize(cameraPosition - vW);
   float mu = dot(up, uSun), ndl = max(dot(n, uSun), 0.0);
   float sh = uCamDist < 400.0 ? sunShadow(vW, 0.0006) : (uAst.w > 0.0 ? sunShadow(vW, 0.0006) : 1.0);
@@ -405,6 +423,7 @@ void main(){
     float q = (r - uShockR) / (uShockR * 0.012 + uPix * 1.5);
     float front = exp(-q * q) + 0.35 * exp(-max(-q, 0.0) * 0.22) * step(q, 0.0);
     float fade = 1.0 - smoothstep(uZone[4] * 0.9, uZone[4] * 1.6 + 0.01, r);
+    if (uObsOn > 0.0) fade *= smoothstep(0.2, 6.0, distance(p, uObsP));      // a band to be seen from afar, not to stand in
     col += (sun * 0.12 + sky * 0.35 + 0.03 * uNight) * front * fade;
   }
 
@@ -473,13 +492,13 @@ vec3 building(out float broken, out float rnd, out vec3 nrm, out vec2 wall){
   float fall = mix(1.0, mix(0.05, 0.16, rnd) + 0.1 * tall, broken);
   float py = iMisc.w > 2.5 ? max(0.0, position.y - 0.6) * 2.5 : position.y;       // a roof on its own is a house without walls
   vec3 q = vec3(position.x * iSize.x, (iMisc.y + py * iSize.y) * fall, position.z * iSize.z) * vec3(1.0 + broken * 0.35, 1.0, 1.0 + broken * 0.35);
-  float c = cos(iAng), s = sin(iAng);
-  wall = vec2(abs(normal.x) > 0.5 ? position.z * iSize.z : position.x * iSize.x, iMisc.y + position.y * iSize.y);
+  float c = cos(iAng), s = sin(iAng), foot = iMisc.y > 0.0 || position.y > 0.001 ? 0.0 : 0.004;
+  wall = vec2(abs(normal.x) > 0.5 ? position.z * iSize.z : position.x * iSize.x, iMisc.y + position.y * iSize.y - foot);
   vec2 xz = vec2(q.x * c - q.z * s, q.x * s + q.z * c);
   vec3 m = normalize(normal / max(iSize, vec3(1e-5)));
   nrm = vec3(m.x * c - m.z * s, m.y, m.x * s + m.z * c);
   xz += d * broken * (rnd * 0.03 + q.y * (0.4 + rnd));
-  float base = max(iMisc.x, 0.0) * uExag - (iMisc.y > 0.0 ? 0.0 : 0.004);
+  float base = max(iMisc.x, 0.0) * uExag - foot;      // only the foot of a wall goes into the ground, or roofs would float
   return onSphere(iPos + xz * keep, base + q.y * keep) + (keep < 0.5 ? vec3(0.0, -1.0, 0.0) : vec3(0.0));
 }`;
 export const buildingVert = SURFACE + BUILDING_BODY + /* glsl */`
@@ -672,10 +691,11 @@ void main(){ float f = 1.0 - abs(dot(normalize(vN), normalize(cameraPosition - v
   outColor = vec4(vec3(0.85, 0.93, 1.0), uA * (pow(f, 7.0) * 0.8 + pow(f, 2.0) * 0.05) * smoothstep(-0.02, 0.05, vN.y)); }`;
 
 /** A few thousand trees where the satellite sees green; the blast lays them down pointing outwards. */
-const TREE_BODY = /* glsl */`
-uniform sampler2D uC0, uSt; uniform vec4 uStC; uniform vec3 uTreeC; uniform float uShockR, uTrees, uIgnite, uFire, uCityOn, uZone[5];
-in vec3 position; in vec3 normal; in float aPart; in vec4 iT;
-vec3 tree(out vec3 nrm, out vec3 tint){
+/** Where each tree stands, how big it is and what has happened to it. `near`: the detailed ones around someone on the ground, shapes from trees.js. */
+const treeBody = near => /* glsl */`
+uniform float uNear, uGust, uTime, uSway; uniform sampler2D uC0, uSt; uniform vec4 uStC; uniform vec3 uTreeC; uniform float uShockR, uTrees, uIgnite, uFire, uCityOn, uZone[5], uObsOn; uniform vec2 uObsP;
+in vec3 position; in vec3 normal; ${near ? 'in vec4 aLeaf;' : 'in float aPart;'} in vec4 iT;
+vec3 tree(out vec3 nrm, out vec3 tint, out float burnt){
   float a = iT.y * 6.2831853; vec2 p = uTreeC.xy + uTreeC.z * pow(iT.x, 0.62) * vec2(cos(a), sin(a)), q = p - uP0;
   vec3 c = textureLod(uC0, 0.5 + q / 32.0, 0.0).rgb; float l = dot(c, vec3(0.3, 0.6, 0.1));
   float green = smoothstep(0.02, 0.14, (c.g - max(c.r, c.b * 0.9)) / (l + 0.004)) * smoothstep(0.16, 0.08, l);
@@ -689,21 +709,68 @@ vec3 tree(out vec3 nrm, out vec3 tint){
   float keep = step(0.35 + 0.3 * iT.w, green) * step(textureLod(uWater, 0.5 + q / 32.0, 0.0).r, 0.3) * uCityOn * uPatch.x * (young > 0.0 ? 1.0 : step(1.3, x));
   float size = mix(0.006, 0.017, iT.z) * keep; vec2 d = p / max(r, 1e-5);
   float down = r < uTrees && uShockR > 0.0 ? smoothstep(0.0, 0.12, uShockR - r - iT.w * 0.05) * step(iT.w, 1.15 - 0.6 * r / uTrees) : 0.0; if (down > 0.0 && young > 0.0) { size *= young; down = 0.0; } float ang = down * 1.45;
+  float fir = step(fract(iT.w * 7.0), 0.33), t = position.y;
+${near ? `
+  float yaw = iT.w * 97.0, cy = cos(yaw), sy = sin(yaw), wide = mix(0.88 + 0.3 * fract(iT.w * 13.0), 0.85 + 0.25 * fract(iT.w * 13.0), fir); mat2 turn = mat2(cy, sy, -sy, cy);
+  vec3 v = vec3(turn * (position.xz * wide), t).xzy; nrm = normalize(vec3(turn * normal.xz, normal.y).xzy); keep *= step(iT.x, uNear);` : `
   // The mesh is a unit tube: a third become conifers, the rest broad crowns, each a little lopsided
-  float fir = step(fract(iT.w * 7.0), 0.33), t = position.y, k = (t - 0.6) / 0.42, bump = 0.8 + 0.4 * fract(sin(dot(position.xz, vec2(31.7, 17.3)) + iT.w * 91.0 + t * 7.0) * 437.5);
+  float k = (t - 0.6) / 0.42, bump = 0.8 + 0.4 * fract(sin(dot(position.xz, vec2(31.7, 17.3)) + iT.w * 91.0 + t * 7.0) * 437.5);
   float rad = aPart > 0.5 ? 0.035 : mix(0.46 * sqrt(max(0.0, 1.0 - k * k)), 0.24 * (1.0 - t) * 1.15, fir) * bump, slope = aPart > 0.5 ? 0.0 : mix(k * 1.1, 0.35, fir);
-  vec3 v = vec3(position.x * rad, t, position.z * rad) * size * mix(0.85, 1.15, fir); float h = v.y; vec2 xz = v.xz + d * h * sin(ang); v.y = h * cos(ang) + 0.0004;
-  float burnt = uIgnite > 0.0 && young == 0.0 ? max(uFire, uLand.z) * smoothstep(1.0, 0.75, r / uIgnite) : 0.0, floor_ = max(baseHeight(p), 0.0) * uExag;
+  vec3 v = vec3(position.x * rad, t, position.z * rad); nrm = normalize(vec3(position.x, slope + 0.001, position.z));
+  keep *= step(uNear, iT.x);      // these are drawn in detail instead`}
+  v *= size * mix(0.85, 1.15, fir);
+  // A breath of wind, and the blast when it comes
+  float gust = uGust * (0.8 + 0.4 * sin(uTime * 9.0 + iT.w * 40.0)), up = max(t, 0.0);
+  v.xz += size * up * up * (vec2(sin(uTime * 1.1 + iT.w * 60.0 + p.x * 9.0), cos(uTime * 0.9 + iT.w * 37.0)) * 0.012 * uSway + d * 0.34 * min(gust, 1.4) * (1.0 - down));
+  float h = v.y; vec2 xz = v.xz + d * h * sin(ang); v.y = h * cos(ang) + 0.0004;
+  burnt = uIgnite > 0.0 && young == 0.0 ? max(uFire, uLand.z) * smoothstep(1.0, 0.75, r / uIgnite) : 0.0; float floor_ = max(baseHeight(p), 0.0) * uExag;
+  if (uObsOn > 0.0) keep *= step(uLand.y > 0.0 ? 0.035 : 0.02, distance(p, uObsP));   // nobody stands with their face in a tree, and the rim keeps its view
   if (uLand.y > 0.0 && x < 9.0) { float w, y; floor_ = surfaceHeight(p, w, y); keep *= step(w, 0.5); }
-  nrm = normalize(vec3(position.x, slope + 0.001, position.z));
-  tint = mix(mix(mix(vec3(0.045, 0.075, 0.022), vec3(0.02, 0.043, 0.02), fir) * (0.75 + 0.6 * fract(iT.w * 23.0)) + min(c, vec3(0.05)) * 0.5, vec3(0.09, 0.06, 0.04), aPart), vec3(0.012), burnt) * (0.75 + 0.5 * iT.w) * mix(0.6, 1.15, position.y);
+  tint = mix(mix(mix(vec3(0.045, 0.075, 0.022), vec3(0.02, 0.043, 0.02), fir) * (0.75 + 0.6 * fract(iT.w * 23.0)) + min(c, vec3(0.05)) * 0.5, vec3(0.09, 0.06, 0.04), ${near ? 'step(aLeaf.w, 0.5)' : 'aPart'}), vec3(0.012), burnt) * (0.75 + 0.5 * iT.w) * mix(0.6, 1.15, up);
   return onSphere(p + xz, floor_ + v.y) - (keep < 0.5 ? vec3(0.0, 1.0, 0.0) : vec3(0.0));
 }`;
-export const treeVert = SURFACE + TREE_BODY + /* glsl */`
+/** Reads the land back for JavaScript: height to a millimetre in rgb, distance in crater radii (0.8 to 1.2) in alpha, 0 where there is water. */
+export const surveyFrag = `precision highp float;` + SURFACE + /* glsl */`
+uniform vec4 uGrid; out vec4 outColor;   // first bearing, step, first distance, step
+void main(){
+  vec2 i = floor(gl_FragCoord.xy); float a = uGrid.x + i.x * uGrid.y, wet, x, z = surfaceHeight((uGrid.z + i.y * uGrid.w) * vec2(cos(a), sin(a)), wet, x);
+  float q = floor(clamp((z + 1.0) / 16.0, 0.0, 1.0) * 16777215.0 + 0.5);
+  outColor = vec4(floor(q / 65536.0), mod(floor(q / 256.0), 256.0), mod(q, 256.0), wet > 0.5 ? 0.0 : clamp((x - 0.8) / 0.4, 0.0, 1.0) * 255.0) / 255.0;
+}`;
+export const treeVert = SURFACE + treeBody(false) + /* glsl */`
 uniform mat4 projectionMatrix, viewMatrix; out vec3 vW, vN, vT;
-void main(){ vW = tree(vN, vT); gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0); }`;
-export const treeShadowVert = SURFACE + TREE_BODY + /* glsl */`
-uniform mat4 uShadowM; void main(){ vec3 n, t; gl_Position = uShadowM * vec4(tree(n, t), 1.0); }`;
+void main(){ float b; vW = tree(vN, vT, b); gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0); }`;
+export const treeShadowVert = SURFACE + treeBody(false) + /* glsl */`
+uniform mat4 uShadowM; void main(){ vec3 n, t; float b; gl_Position = uShadowM * vec4(tree(n, t, b), 1.0); }`;
+export const nearTreeVert = SURFACE + treeBody(true) + /* glsl */`
+uniform mat4 projectionMatrix, viewMatrix; out vec3 vW, vN, vT; out vec4 vL; out float vBurnt;
+void main(){ vW = tree(vN, vT, vBurnt); vL = aLeaf; gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0); }`;
+export const nearTreeFrag = /* glsl */`
+precision highp float;` + CONST + LIGHTING + /* glsl */`
+uniform vec3 cameraPosition; uniform sampler2D uN; in vec3 vW, vN, vT; in vec4 vL; in float vBurnt; out vec4 outColor;
+vec4 rnd(vec2 p){ vec4 q = fract(p.xyxy * vec4(0.1031, 0.1030, 0.0973, 0.1099)); q += dot(q, q.wzxy + 33.33); return fract((q.xxyz + q.yzzw) * q.zywx); }
+/** One loose layer of leaves on a card: x is how far inside a leaf, y its own shade. */
+vec2 leaves(vec2 u, float seed, float fine){
+  vec2 q = u * fine + seed * 57.0; vec4 k = rnd(floor(q) + 11.0); vec2 c = fract(q) - 0.5 - (k.xy - 0.5) * 0.24; float a = k.z * 6.283; c = vec2(c.x * cos(a) - c.y * sin(a), c.x * sin(a) + c.y * cos(a));
+  return vec2(1.0 - length(c / vec2(0.58, 0.31 * (1.0 - 0.5 * c.x))) - step(k.w, smoothstep(0.55, 1.05, length(u)) * 0.95), k.w);
+}
+void main(){
+  vec3 n = normalize(vN), v = normalize(cameraPosition - vW), base = vT; float day = smoothstep(-0.14, 0.35, uSun.y), deep = 0.0, through = 0.0;
+  if (vL.w > 0.5) {
+    vec2 u = vL.xy; float px = length(fwidth(u)), far = smoothstep(0.1, 0.4, px), shade; if (vBurnt > 0.25 && fract(vL.z * 71.0) < vBurnt * 1.4) discard;   // fire leaves bare branches
+    if (vL.w < 1.95) {
+      float fine = px < 0.02 ? 8.2 : 4.1; vec2 a = leaves(u, vL.z, fine), b = leaves(u.yx * 1.07 + 0.37, vL.z + 0.31, fine);   // smaller leaves within some 20 m if (b.x > a.x) a = b;
+      float blur = 0.95 - length(u) - 0.5 * texture(uN, u * 0.21 + vL.z).g; if (mix(a.x, blur, far) < 0.0) discard;
+      shade = mix(0.72 + 0.56 * a.y, 1.0, far); deep = fract(vL.w); n = normalize(n + (vec3(a.y, fract(a.y * 7.0), fract(a.y * 13.0)) - 0.5) * 0.9 * (1.0 - far)); through = 1.0;
+    } else {
+      float s = u.y * 0.5 + 0.5, side = abs(u.x), wide = 0.92 * pow(1.0 - s, 0.7) * smoothstep(-0.03, 0.12, s) + 0.05, twig = abs(fract(s * 9.0 - side * 4.5 + vL.z * 9.0 + 0.5 * texture(uN, u * 0.3 + vL.z).g) - 0.5) * 2.0;
+      if (side > wide * mix(0.35 + 0.65 * smoothstep(0.85, 0.35, twig), 0.75, far)) discard;
+      shade = mix(0.62 + 0.75 * smoothstep(0.9, 0.2, twig), 0.95, far) * mix(0.55, 1.2, s); deep = 0.35 * (1.0 - s); through = 0.4;
+    }
+    base *= shade * mix(1.08, 0.4, deep) * mix(vec3(1.0), vec3(1.12, 0.98, 0.75), fract(vL.z * 17.0) * 0.5);
+  } else base *= 0.6 + 0.9 * texture(uN, vec2(vL.x * 1.0, vL.y * 0.7) + vW.xz * 0.5).g;
+  float lit = sunShadow(vW + n * 0.0012, 0.0005), back = pow(max(dot(-v, uSun), 0.0), 3.0) * through * (1.0 - deep) * (1.0 - vBurnt);   // leaves glow against the light
+  outColor = vec4(base * (sunTint(uSun.y) * 3.1 * lit * (0.22 + 0.78 * max(dot(n, uSun), 0.0) + back * vec3(0.75, 0.8, 0.3)) + vec3(0.3, 0.42, 0.5) * (0.95 + 0.5 * n.y) * day * mix(1.0, 0.6, deep) + moonLight(n) + flashLight(vW, n)), 1.0); }`;
 export const treeFrag = /* glsl */`
 precision highp float;` + CONST + LIGHTING + /* glsl */`
 uniform vec3 cameraPosition; uniform sampler2D uN; in vec3 vW, vN, vT; out vec4 outColor;

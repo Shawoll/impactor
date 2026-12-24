@@ -32,7 +32,7 @@ export class Voyage {
     [...box.children].forEach((el, i) => { const w = want[i]; let on = w?.at; if (on && (under(on) || used.some(u => Math.abs(u[0] - on[0]) < 78 && Math.abs(u[1] - on[1]) < 20))) on = null; el.style.visibility = on ? 'visible' : 'hidden'; if (!on) return; used.push(on); if (el.textContent !== w.text) el.textContent = w.text; if (el.className !== (w.kind ?? '')) el.className = w.kind ?? ''; el.style.transform = `translate(${on[0].toFixed(1)}px, ${on[1].toFixed(1)}px)`; });
   }
   panel(html) { const p = this.app.$('voyage'); p.innerHTML = html; p.hidden = false; p.scrollTop = 0; this.app.insets(); return p; }
-  close() { this.space.closeMap(); this.space.on = null; if (this.app.world.aged) this.app.world.young(); this.view = null; this.marks = null; this.run = null; this.after = null; this.app.$('voyage').hidden = true; this.app.$('caption').hidden = true; this.app.$('spaceTags').innerHTML = ''; this.app.$('skip').hidden = true; }
+  close() { this.space.closeMap(); this.space.on = null; if (this.app.world.obs?.rim) this.app.world.leaveStreet(); if (this.app.world.aged) this.app.world.young(); this.view = null; this.marks = null; this.run = null; this.after = null; this.app.$('voyage').hidden = true; this.app.$('caption').hidden = true; this.app.$('spaceTags').innerHTML = ''; this.app.$('skip').hidden = true; }
   /** Back to the rock above its target. */
   async back() { if (this.moving) return; this.moving = true; await this.app.dip(() => { this.close(); this.app.toAim(); }); this.moving = false; }
   /** Play something over a number of seconds; false if the visitor skips it. */
@@ -155,20 +155,24 @@ export class Voyage {
     const apart = (innerWidth > 720 ? 158 : 118) / Math.max(200, $('timeMarks').offsetWidth), shown = []; for (const e of C.events) { const at = C.when(e.s); if (shown.every(q => Math.abs(q[0] - at) > apart) && at > 0.04 && at < 0.97) shown.push([at, e]); }
     $('timeMarks').innerHTML = shown.map(([at, e]) => `<button type="button" style="left:${at * 100}%" data-u="${at + 0.004}"><b>${span(e.s)}</b>${e.title}</button>`).join('');
     this.panel(`<h2 id="eraName"></h2><p id="eraText"></p><dl>${marks(sim).map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}<div id="lakeRow"><dt>${t('Lake')}</dt><dd id="lakeNow"></dd></div></dl>
-      <div class="acts"><button type="button" id="landBefore" aria-pressed="false">${t('Show it before')}</button>${sim.crater ? `<button type="button" id="landAgain">${t('Another scar')}</button>` : ''}${lasting(sim) ? `<button type="button" id="landWorld">${t('The whole Earth')}</button>` : ''}</div>
+      <div class="acts"><button type="button" id="landBefore" aria-pressed="false">${t('Show it before')}</button>${sim.crater ? `<button type="button" id="landAgain">${t('Another scar')}</button><button type="button" id="landRim">${t('From the rim')}</button>` : ''}${lasting(sim) ? `<button type="button" id="landWorld">${t('The whole Earth')}</button>` : ''}</div>
       <p class="small">${sim.crater ? t('Every drop leaves a different scar. It follows what real craters look like, but the details are invented, and nobody rebuilds anything.') : t('Drawn as if nobody rebuilds anything.')}</p>`);
     $('landBefore').onclick = () => { before = !before; $('landBefore').setAttribute('aria-pressed', before); $('landBefore').textContent = before ? t('Show it after') : t('Show it before'); };
-    if ($('landAgain')) $('landAgain').onclick = async () => { if (this.moving) return; this.moving = true; await app.dip(() => { sim.seed = newSeed(); world.reshape(sim.seed); app.remember(); }); this.moving = false; };
+    if ($('landAgain')) $('landAgain').onclick = async () => { if (this.moving) return; this.moving = true; await app.dip(() => { sim.seed = newSeed(); world.reshape(sim.seed); if (world.obs) world.enterRim(); app.remember(); }); this.moving = false; };
+    if ($('landRim')) $('landRim').onclick = async () => {
+      if (this.moving) return; this.moving = true;
+      await app.dip(() => { if (world.obs) { world.leaveStreet(); world.touched = false; Object.assign(world.cam, world.ageView()); } else world.enterRim(); $('landRim').textContent = world.obs ? t('From above') : t('From the rim'); }); this.moving = false;
+    };
     if ($('landWorld')) $('landWorld').onclick = () => this.years();
     const V = this.after = { x, on: true, seek: q => { V.x = q; V.on = false; V.label(); }, label: () => { $('play').textContent = V.on ? t('Pause') : V.x >= 1 ? t('Replay') : t('Play'); }, toggle: () => { if (V.x >= 1) V.x = 0; V.on = !V.on; V.label(); } }; V.label();
     const put = (id, v) => { if ($(id).textContent !== v) $(id).textContent = v; };
     this.view = { frame: dt => {
       if (V.on) { V.x = Math.min(1, V.x + dt / 36); if (V.x >= 1) { V.on = false; V.label(); } } const s = V.s = C.at(V.x), q = C.state(s);
-      world.setAge(G, before ? null : q); if (!world.touched && !app.reduced() && V.on) world.cam.az += dt * 0.035;
+      world.setAge(G, before ? null : q); if (!world.obs && !world.touched && !app.reduced() && V.on) world.cam.az += dt * 0.035;
       let e = C.events[0]; for (const w of C.events) if (w.s <= s * 1.02) e = w; put('eraName', before ? t('Before the impact') : e.title); put('eraText', before ? t('This is how the land looked the day before.') : e.text);
       const l = G.sea || !sim.crater ? null : C.lake(s); $('lakeRow').hidden = !l || before; if (l) put('lakeNow', t('{wide} wide, {deep} deep', { wide: dist(l.wide), deep: dist(l.deep) }));
       put('figureNote', before ? t('until impact') : sim.airburst ? t('since the explosion') : t('since impact')); const f = span(before ? DAY : s); if (V.f !== f) { V.f = f; $('figure').textContent = f; } $('time').value = V.x * 1000; $('time').setAttribute('aria-valuetext', f);
-      app.sound.set(V.on ? { wind: 0.14 } : {});
+      app.sound.set(V.on ? { wind: world.obs ? 0.3 : 0.14 } : {});
     } }; this.moving = false;
   }
   async years() {
