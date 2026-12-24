@@ -43,7 +43,7 @@ export function firTree(rings = 13) {
   for (let i = 0; i < rings; i++) {
     const t = i / rings, y = 0.13 + 0.83 * t ** 0.93, reach = 0.25 * (1 - t) ** 0.85 + 0.025, n = i > rings * 0.7 ? 5 : 8;
     for (let j = 0; j < n; j++) {
-      const a = j / n * 6.283 + i * 1.7 + r() * 0.4, len = reach * (0.8 + 0.4 * r()), droop = 0.42 - 0.5 * t + 0.2 * (r() - 0.5), way = unit([Math.cos(a), -droop, Math.sin(a)]), side = unit(cross(way, [0, 1, 0])), roll = (r() - 0.5) * 0.9, u = unit(add(side, [0, 1, 0], roll)), top = unit(cross(u, way)), up = top[1] < 0 ? top.map(x => -x) : top;
+      const a = j / n * 6.283 + i * 1.7 + r() * 0.4, len = reach * (0.8 + 0.4 * r()), droop = 0.3 - 0.38 * t + 0.2 * (r() - 0.5), way = unit([Math.cos(a), -droop, Math.sin(a)]), side = unit(cross(way, [0, 1, 0])), roll = (r() - 0.5) * 0.9, u = unit(add(side, [0, 1, 0], roll)), top = unit(cross(u, way)), up = top[1] < 0 ? top.map(x => -x) : top;
       m.card(add([0, y, 0], way, len * 0.5), u.map(x => x * len * 0.42), way.map(x => x * len * 0.5), unit(add(up, [Math.cos(a), 0.1, Math.sin(a)], 0.9)), r(), 2 + 0.35 * r());
     }
   }

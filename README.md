@@ -52,7 +52,7 @@ Push this folder to a repository, then choose **Settings > Pages > Deploy from a
 | `js/scene.js` | Rendering, cameras, the timed impact sequence, the ground view and the split screen |
 | `js/live.js` | Turns live map tiles into patches the renderer can use |
 | `js/city-worker.js`, `js/mvt.js` | Fetch and unpack OpenStreetMap buildings and streets, and draw the street map, off the main thread |
-| `js/city.js` | Setbacks, roofs, courtyards, gabled houses and bridges, by regional building style |
+| `js/city.js` | Setbacks, roofs, courtyards, gabled houses and bridges, by regional building style; balconies and cornices near someone on the ground (footprints are real, façades invented) |
 | `js/traffic.js` | Cars on the real streets, moving and parked (decorative: their number and speed are invented) |
 | `js/trees.js` | The trees near someone on the ground: trunk, branches and leaves (invented shapes) |
 | `js/land.js` | The land after an impact: the one-off shape of each scar, and what changes over fifty thousand years |

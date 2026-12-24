@@ -1,6 +1,6 @@
 // Turns plain footprints into something that reads as a city: setbacks, roof plant, spires, gabled houses, bridges.
 const hash = (x, z, k = 0) => { const s = Math.sin(x * 9170.1 + z * 31171.7 + k * 74.7) * 43758.5453; return s - Math.floor(s); };
-export const KIND = { block: 0, house: 1, bridge: 2, roof: 3 };
+export const KIND = { block: 0, house: 1, bridge: 2, roof: 3, trim: 4 };
 /** How a region builds: share of pitched roofs, and how much of its plaster is painted or sand-coloured. */
 export function styleOf(lat, lon) {
   if (lat > 35 && lat < 71 && lon > -11 && lon < 45) return { pitch: 0.8, paint: 0.85, sand: 0 };
@@ -11,10 +11,22 @@ export function styleOf(lat, lon) {
 }
 
 const rank = b => { const i = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'].indexOf(b.kind); return i < 0 ? 9 : i; };
-/** buildings: [{x, z, w, d, a, h}] in km, biggest first. Returns instance arrays for boxes and houses. */
-export function dress(buildings, bridges = [], ground = () => 0, style = { pitch: 0.3 }) {
-  const boxes = [], houses = [];
-  const put = (list, b, w, h, d, lift, total, kind, base) => list.push([b.x, b.z, w, h, d, b.a, base, lift, total, kind]);
+/**
+ * buildings: [{x, z, w, d, a, h}] in km, biggest first. Returns instance arrays for boxes and houses.
+ * near: { x, z, reach } of someone on the ground; buildings around them get solid balconies and cornices.
+ */
+export function dress(buildings, bridges = [], ground = () => 0, style = { pitch: 0.3 }, near = null) {
+  const boxes = [], houses = [], trims = []; let own = 0;      // own: the fraction of `kind` tells the shader how wide the windows are spaced (below 0.2) and whether there are balconies (0.2 more)
+  const put = (list, b, w, h, d, lift, total, kind, base) => list.push([b.x, b.z, w, h, d, b.a, base, lift, total, kind < 2 ? kind + own : kind]);
+  /** The storeys and bays here repeat what buildingFrag draws; change both together. */
+  const adorn = (b, w, h, d, base) => {
+    put(trims, b, w + 0.0006, 0.0004, d + 0.0006, h - 0.0007, h, KIND.trim, base); if (own < 0.2) return;
+    const low = h > 0.009 ? 0.0042 : 0, n = Math.max(1, Math.floor((h - low) / 0.0032 + 0.4)), storey = (h - low) / n, W = Math.max(w, d), D = Math.min(w, d), wide = w >= d, m = Math.max(1, Math.floor(W / (0.0026 + 0.0015 * (own - 0.2) / 0.19) + 0.5)), bay = W / m, c = Math.cos(b.a), s = Math.sin(b.a);
+    for (const side of [-1, 1]) for (let i = 1; i < m; i += 2) for (let j = low ? 0 : 1; j < n; j++) {
+      const along = (i + 0.5) * bay - W / 2, out = side * (D / 2 + 0.0006), u = wide ? along : out, v = wide ? out : along;
+      put(trims, { x: b.x + u * c - v * s, z: b.z + u * s + v * c, a: b.a }, wide ? bay * 0.84 : 0.0012, 0.00105, wide ? 0.0012 : bay * 0.84, low + j * storey, h, KIND.trim, base);
+    }
+  };
   const pylons = [];      // carriageways, tracks and footpaths of one crossing share a single pair of towers
   for (const b of [...bridges].sort((a, b) => rank(a) - rank(b))) {
     const [p, q] = [b.line[0], b.line[b.line.length - 1]], bank = Math.max(0, ground(...p), ground(...q));
@@ -24,11 +36,12 @@ export function dress(buildings, bridges = [], ground = () => 0, style = { pitch
   }
   for (const b of buildings) {
     const { w, d, h } = b, base = ground(b.x, b.z), r = hash(b.x, b.z), q = hash(b.x, b.z, 1), thin = Math.min(w, d);
-    const long = w >= d ? b : { x: b.x, z: b.z, a: b.a + Math.PI / 2 }, L = Math.max(w, d), near = b.x * b.x + b.z * b.z < 2.6;   // ridges run along the longer side
-    const chimney = top => { if (near && q > 0.35) { const u = (r - 0.5) * L * 0.7, v = thin * 0.14; put(boxes, { x: b.x + u * Math.cos(long.a) - v * Math.sin(long.a), z: b.z + u * Math.sin(long.a) + v * Math.cos(long.a), a: long.a }, 0.0011, 0.0024, 0.0008, top, top, KIND.bridge, base); } };
+    own = 0.19 * hash(b.x, b.z, 2) + (h > 0.012 && h < 0.07 && hash(b.x, b.z, 3) < 0.3 ? 0.2 : 0); const fine = near && Math.hypot(b.x - near.x, b.z - near.z) < near.reach && trims.length < 9000;
+    const long = w >= d ? b : { x: b.x, z: b.z, a: b.a + Math.PI / 2 }, L = Math.max(w, d), central = b.x * b.x + b.z * b.z < 2.6;   // ridges run along the longer side
+    const chimney = top => { if ((central || fine) && q > 0.35) { const u = (r - 0.5) * L * 0.7, v = thin * 0.14; put(boxes, { x: b.x + u * Math.cos(long.a) - v * Math.sin(long.a), z: b.z + u * Math.sin(long.a) + v * Math.cos(long.a), a: long.a }, 0.0011, 0.0024, 0.0008, top, top, KIND.bridge, base); } };
     if (h < 0.0125 && w * d < 0.00042 && !(style.pitch === 0 && r < 0.9)) { const H = h * 1.12 + 0.0012; put(houses, long, L, H, thin, 0, h, KIND.house, base); chimney(H * 0.78); continue; }
     if (h < 0.027 && thin < 0.021 && thin > 0.004 && L < 0.09 && q < style.pitch) {       // plastered town house under a tiled roof
-      const up = Math.min(thin * 0.42, 0.0062); put(boxes, b, w, h, d, 0, h, 0, base); put(houses, long, L * 1.012, up, thin * 1.04, h, h, KIND.roof, base); chimney(h + up * 0.45); continue;
+      const up = Math.min(thin * 0.42, 0.0062); put(boxes, b, w, h, d, 0, h, 0, base); put(houses, long, L * 1.012, up, thin * 1.04, h, h, KIND.roof, base); chimney(h + up * 0.45); if (fine) adorn(b, w, h, d, base); continue;
     }
     if (h > 0.009 && h < 0.032 && thin > 0.042 && L < 0.16 && r < 0.6) {                      // a block round a courtyard
       const m = 0.0135, c = Math.cos(b.a), s = Math.sin(b.a), wing = (u, v, W, D) => { const p = { x: b.x + u * c - v * s, z: b.z + u * s + v * c, a: b.a }; put(boxes, p, W, h, D, 0, h, 0, base); if (q < style.pitch) put(houses, W >= D ? p : { ...p, a: p.a + Math.PI / 2 }, Math.max(W, D), 0.005, Math.min(W, D) * 1.04, h, h, KIND.roof, base); };
@@ -42,10 +55,11 @@ export function dress(buildings, bridges = [], ground = () => 0, style = { pitch
       if (h > 0.17 && q > 0.45) put(boxes, b, thin * 0.07, h * 0.16, thin * 0.07, h, h, KIND.bridge, base);
     } else {
       put(boxes, b, w, h, d, 0, h, 0, base);
+      if (fine && h > 0.006) adorn(b, w, h, d, base);
       if (h > 0.018 && q > 0.4) put(boxes, b, w * (0.25 + 0.2 * r), 0.0035, d * (0.3 + 0.2 * q), h, h, 0, base);
     }
   }
-  return { boxes: pack(boxes), houses: pack(houses) };
+  return { boxes: pack(trims.length ? trims.concat(boxes) : boxes), houses: pack(houses) };      // the nearest first: slow graphics draw only the start of the list
 }
 
 function pack(rows) {

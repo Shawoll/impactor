@@ -27,6 +27,7 @@ Everything after the impact is a **pure function of time**, so the visitor can d
 
 - `world.obs` is someone standing on the ground: in the ground view (`enterStreet`) or on the crater rim (`enterRim`, `obs.rim`), where `setAge` lets them sink with the wearing rim.
 
+- Walls: `buildingFrag` draws whole storeys and bays, and within some 300 m real depth: windows set into the wall with a room behind (`near`). `adorn` in `city.js` repeats the same storey and bay sums to hang solid balconies in front of the windows, so change both together. The fraction of `kind` carries the spacing of the windows and whether there are balconies.
 - Trees: `treeBody` in `shaders.js` decides where each one stands and what happened to it, for two sets of shapes. Someone on the ground gets the nearest few hundred in detail (`trees.js`, `world.nearTrees`, `NEAR` per tier); all others, and every shadow, use the simple crown (`treeGeometry`). A tree is drawn by exactly one of the two, split by `uNear`.
 
 ## Shaders

@@ -371,8 +371,8 @@ export class World {
     return groundAt(d.h.map(t => t.userData), d.levels, x, z) ?? this.worldHeight(...toLatLon(d.loc.lat, d.loc.lon, x, z));
   }
 
-  cityGeometry(list, bridges, d) {
-    return this.cityFrom(dress(list, bridges, (x, z) => this.heightAt(d, x, z), styleOf(d.loc.lat, d.loc.lon)));
+  cityGeometry(list, bridges, d, near) {
+    return this.cityFrom(dress(list, bridges, (x, z) => this.heightAt(d, x, z), styleOf(d.loc.lat, d.loc.lon), near));
   }
   cityFrom({ boxes, houses }) {
     return [[boxes, BOX], [houses, HOUSE]].map(([p, shape]) => {
@@ -710,7 +710,7 @@ export class World {
     // up1: where to look once the flash is over. Keeps the cloud in view, unless it is almost overhead
     o.ground = Math.max(0, this.heightAt(d, o.x, o.z)); o.eye = o.roof ? o.roof + 0.0021 : 0.0022; o.yaw = 0; o.pitch = o.up0 = sim.airburst ? clamp(Math.atan2(sim.burstHeight / 1000, o.km) - 0.2, 0.1, 1.15) : 0.1; const rise = sim.airburst ? Math.atan2(sim.burstHeight / 1000, o.km) : 0; o.up1 = rise < 0.95 ? clamp(rise - 0.42, 0.1, 0.28) : 0.1; o.fov = 58;
     this.plant(o);
-    if (o.list.length) { o.gpu = this.cityGeometry(o.list, o.bridges, d); this.showCity(o.gpu); } else this.hasCity = false;
+    if (o.list.length) { o.gpu = this.cityGeometry(o.list, o.bridges, d, { x: o.x, z: o.z, reach: [0.12, 0.2, 0.3][this.tier] }); this.showCity(o.gpu); } else this.hasCity = false;
     this.gather(o); this.patchGoal = [...this.levels]; this.patch = [...this.levels];
     this.clearImpact(); this.prepare(sim); this.goal = null; this.shadowDirty = true;
   }
