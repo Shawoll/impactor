@@ -10,7 +10,13 @@ export const loadPeople = () => loading ??= work('bytes', 'people.bin').then(b =
 export const density = (lat, lon) => grid ? COUNT[grid[Math.min(H - 1, Math.max(0, Math.floor((90 - lat) / STEP))) * W + ((Math.floor((lon + 180) / STEP) % W) + W) % W]] : 0;
 
 /** People living within each of the given distances (km) of a point. */
-export function peopleTable(lat, lon, km) {
+export function peopleTable(lat, lon, km) { const run = counting(lat, lon, km); for (;;) { const r = run.next(); if (r.done) return r.value; } }
+/** The same in small helpings, so the picture keeps moving meanwhile. */
+export async function peopleSoon(lat, lon, km) {
+  const run = counting(lat, lon, km);
+  for (;;) { const t0 = performance.now(); while (performance.now() - t0 < 5) { const r = run.next(); if (r.done) return r.value; } await new Promise(ok => setTimeout(ok, 4)); }
+}
+function* counting(lat, lon, km) {
   const n = km.length, bins = new Float64Array(n + 1), edge = km.map(k => Math.cos(Math.min(Math.PI, k / R))), s0 = Math.sin(lat * RAD), c0 = Math.cos(lat * RAD);
   // Bin index from the cosine of the angle, through a table fine enough near the target
   const find = c => { let a = 0, b = n; while (a < b) { const m = (a + b) >> 1; edge[m] >= c ? (a = m + 1) : (b = m); } return a; };   // first radius that holds it
@@ -26,6 +32,7 @@ export function peopleTable(lat, lon, km) {
         for (let j = 0; j < sub; j++) for (let k = 0; k < sub; k++) { const d = distance(lat, lon, 90 - (y + (j + 0.5) / sub) * STEP, lo + (k + 0.5) / sub * STEP); let b = 0; while (b < n && km[b] < d) b++; bins[b] += p; }
       } else bins[find(q)] += COUNT[v];
     }
+    yield;
   }
   let sum = 0; return km.map((_, i) => sum += bins[i]);
 }

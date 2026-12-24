@@ -53,7 +53,9 @@ Push this folder to a repository, then choose **Settings > Pages > Deploy from a
 | `js/live.js` | Turns live map tiles into patches the renderer can use |
 | `js/city-worker.js`, `js/mvt.js` | Fetch and unpack OpenStreetMap buildings and streets, and draw the street map, off the main thread |
 | `js/city.js` | Setbacks, roofs, courtyards, gabled houses and bridges, by regional building style; balconies and cornices near someone on the ground (footprints are real, façades invented) |
+| `js/cars.js` | The shapes of cars near someone on the ground (invented) |
 | `js/traffic.js` | Cars on the real streets, moving and parked (decorative: their number and speed are invented) |
+| `js/ruins.js` | What is left of a building close by: broken walls, a heap of rubble, slabs and beams (which buildings fall follows the pressure, how they break is invented) |
 | `js/trees.js` | The trees near someone on the ground: trunk, branches and leaves (invented shapes) |
 | `js/land.js` | The land after an impact: the one-off shape of each scar, and what changes over fifty thousand years |
 | `js/people.js` | Population around any point, town search |

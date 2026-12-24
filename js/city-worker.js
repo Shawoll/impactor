@@ -43,6 +43,34 @@ export function paint({ streets, half, size }) {
   for (const [kind, path] of layers) if (kind < 20) { g.globalCompositeOperation = 'lighten'; g.lineWidth = Math.max(1.6, WIDTH[kind] / 1000 * k); g.strokeStyle = kind === 8 ? '#500000' : kind < 5 ? '#ff00ff' : kind === 5 ? '#ff0080' : '#ff0000'; g.stroke(path); }
   return c.transferToImageBitmap();
 }
+/**
+ * The streets around one spot in detail, `half` km to each side of (cx, cz): roadway (red), paving (green), paint on the road (blue).
+ * The map gives the course and rank of a street. Widths, markings and crossings are invented from the rank.
+ */
+export function paintNear({ streets, cx, cz, half, size }) {
+  const c = new OffscreenCanvas(size, size), g = c.getContext('2d'), k = size / (2 * half), m = k / 1000, lines = [], nodes = new Map();
+  for (let i = 0; i < streets.length;) {
+    const kind = streets[i++], n = streets[i++], at = i; i += n * 2; if (kind > 8) continue; const pts = []; let near = false;
+    for (let j = 0; j < n; j++) { const x = (streets[at + j * 2] * UNIT - cx + half) * k, y = (streets[at + j * 2 + 1] * UNIT - cz + half) * k; pts.push([x, y]); }
+    for (let j = 1; j < n && !near; j++) { const [a, b] = [pts[j - 1], pts[j]]; near = Math.max(a[0], b[0]) > -40 && Math.min(a[0], b[0]) < size + 40 && Math.max(a[1], b[1]) > -40 && Math.min(a[1], b[1]) < size + 40; }
+    if (!near) continue; const path = new Path2D(); pts.forEach(([x, y], j) => j ? path.lineTo(x, y) : path.moveTo(x, y)); lines.push({ kind, path });
+    if (kind < 7) for (let j = 0; j < n; j++) { const id = streets[at + j * 2] + ',' + streets[at + j * 2 + 1], q = nodes.get(id) ?? { p: pts[j], arms: [] }; if (j) q.arms.push([pts[j - 1], kind]); if (j < n - 1) q.arms.push([pts[j + 1], kind]); nodes.set(id, q); }
+  }
+  g.fillStyle = '#000'; g.fillRect(0, 0, size, size); g.lineJoin = 'round';
+  const draw = (mode, style, pick, width, cap = 'round') => { g.globalCompositeOperation = mode; g.strokeStyle = style; g.lineCap = cap; for (const l of lines) if (pick(l.kind)) { g.lineWidth = Math.max(1, width(l.kind) * m); g.stroke(l.path); } };
+  draw('lighten', '#0f0', q => q < 7, q => WIDTH[q] + (q === 1 ? 1 : 4.4)); draw('lighten', '#0f0', q => q === 8, q => WIDTH[q] * 0.7); draw('lighten', '#f00', q => q < 8, q => WIDTH[q] - (q === 7 ? 1 : 0));
+  // Lines along the edges: paint a wide stripe, then wipe its middle, so they stop by themselves where streets meet
+  draw('lighten', '#00f', q => q < 5, q => WIDTH[q] - 0.9, 'butt'); draw('multiply', '#ff0', q => q < 8, q => WIDTH[q] - (q < 5 ? 1.3 : 0), 'butt');
+  g.setLineDash([3 * m, 5 * m]); draw('lighten', '#00f', q => q > 1 && q < 6, () => 0.22, 'butt'); g.setLineDash([]);
+  for (const { p, arms } of nodes.values()) {
+    if (arms.length < 3) continue; const reach = Math.max(...arms.map(a => WIDTH[a[1]])) / 2 + 0.6; g.globalCompositeOperation = 'multiply'; g.fillStyle = '#ff0'; g.beginPath(); g.arc(p[0], p[1], reach * m, 0, 7); g.fill();
+    for (const [q, kind] of arms) {      // a crossing on some of the arms
+      const dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy), w = WIDTH[kind]; if (l < (reach + 8) * m || kind < 2 || kind > 5 || Math.abs(Math.sin(p[0] * 12.9 + dx * 78.2) * 43758.5) % 1 > 0.6) continue;
+      g.save(); g.transform(dx / l, dy / l, -dy / l, dx / l, p[0], p[1]); g.globalCompositeOperation = 'multiply'; g.fillStyle = '#ff0'; g.fillRect(reach * m, -w / 2 * m, 4.6 * m, w * m); g.globalCompositeOperation = 'lighten'; g.fillStyle = '#00f'; for (let s = -w / 2 + 0.5; s < w / 2 - 0.6; s += 1.1) g.fillRect((reach + 0.8) * m, s * m, 3 * m, 0.55 * m); g.restore();
+    }
+  }
+  return c.transferToImageBitmap();
+}
 if (typeof WorkerGlobalScope !== 'undefined') onmessage = async e => {
-  try { const j = e.data.job, ok = j.paint ? paint(j) : await cityAround(j); postMessage({ id: e.data.id, ok }, j.paint ? [ok] : [ok.streets.buffer]); } catch (err) { postMessage({ id: e.data.id, error: err.message }); }
+  try { const j = e.data.job, ok = j.paint ? (j.cx === undefined ? paint : paintNear)(j) : await cityAround(j); postMessage({ id: e.data.id, ok }, j.paint ? [ok] : [ok.streets.buffer]); } catch (err) { postMessage({ id: e.data.id, error: err.message }); }
 };

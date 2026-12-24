@@ -14,7 +14,7 @@ Architecture of the app, for coding agents. Commands, project rules and how to r
 ## Units and coordinates
 
 - World units are kilometres, y is up, ground zero is the origin. Physics is in metres and seconds: convert once, in `prepare` and `applyFx`. `space.js` has its own scale, thousands of kilometres.
-- The ground is a flat plane around the target that the shader bends onto the globe. `onSphere` in `scene.js` repeats that mapping for JavaScript; keep the two equal.
+- The ground is a flat plane around the target that the shader bends onto the globe. `onSphere` in `scene.js` repeats that mapping for JavaScript; keep the two equal. In shaders use `fineSin` for such small angles: the built-in `sin` is off by up to half a metre on the ground, differently in each browser.
 - Three imagery and height patches of 32, 320 and 3200 km lie over the global map (`uC0..2`, `uH0..2`, opacity in `uPatch`).
 
 ## Time
@@ -28,6 +28,9 @@ Everything after the impact is a **pure function of time**, so the visitor can d
 - `world.obs` is someone standing on the ground: in the ground view (`enterStreet`) or on the crater rim (`enterRim`, `obs.rim`), where `setAge` lets them sink with the wearing rim.
 
 - Walls: `buildingFrag` draws whole storeys and bays, and within some 300 m real depth: windows set into the wall with a room behind (`near`). `adorn` in `city.js` repeats the same storey and bay sums to hang solid balconies in front of the windows, so change both together. The fraction of `kind` carries the spacing of the windows and whether there are balconies.
+- Ruins: `damage` in `shaders.js` decides what the shock does to a building, for two shapes. The nearest few hundred or thousand (`WRECKS` per tier) are drawn by `ruinVert` from the shape in `ruins.js`; all others sink into a mound in `building`. `dress` numbers the ruins, `pickRuins` chooses a range of numbers (`uRuins`), and a hit building is drawn by exactly one of the two. From the air the numbers run outwards from ground zero, for someone on the ground they follow the list, largest in view first. `wallPaint` and `bays` are shared, so a broken wall keeps its colour and its windows.
+- Streets: the map gives the course and rank of a street. `paint` in `city-worker.js` draws them for the whole city; `paintNear` adds a detailed picture (`uSd`: roadway, paving, paint) for the few hundred metres around someone on the ground. `pickCars` hands the nearest cars to detailed meshes (`cars.js`); `carVert` skips those.
+- The ground shader uses 15 of the 16 textures WebGL guarantees. One more fits; after that, pack channels.
 - Trees: `treeBody` in `shaders.js` decides where each one stands and what happened to it, for two sets of shapes. Someone on the ground gets the nearest few hundred in detail (`trees.js`, `world.nearTrees`, `NEAR` per tier); all others, and every shadow, use the simple crown (`treeGeometry`). A tree is drawn by exactly one of the two, split by `uNear`.
 
 ## Shaders
@@ -36,6 +39,7 @@ Everything after the impact is a **pure function of time**, so the visitor can d
 - Uniforms used by several materials live in `World.U` and every material made with `World.mat()` shares them. A new uniform needs an entry in `U` and a declaration in the GLSL.
 - Whatever an impact sets has to be undone in `clearImpact()`; whatever `setAge` sets, in `young()`; and what must not leak between the two halves of a comparison, in `stage()`.
 - The ground shader is the most expensive thing on screen. Keep the early exits for pixels far from the crater, and use `craterNear` rather than `craterX` where only "in or near the crater" matters.
+- The shadow map is bent (`BEND`): fine around someone on the ground, evenly spread otherwise. Anything drawn into it needs `bent()`. `sunShadow(p, n, k)` steps off the surface by `k` texels, so it stays right at every resolution.
 - A frame is: shadow map (only if `shadowDirty`) → scene → volumetric cloud at low resolution → atmosphere → glow → final. Set `shadowDirty` when something that casts a shadow changes, and only then: redrawing it every frame is costly.
 
 ## Loading and threads
@@ -43,6 +47,7 @@ Everything after the impact is a **pure function of time**, so the visitor can d
 - `World.loadGlobe` and `World.warm` load and compile everything behind the loading screen. Each step reports a name from `PARTS` in `loader.js`; a new step needs an entry there, or the bar never shows it.
 - Heavy sums go through `work(task, args)` in `work.js`. A task is an entry in `TASKS`, its arguments and result must survive `postMessage`, and it must also run on the page itself, which is the fallback. So `decode.js`, `city.js` and `shapes.js` must not touch three.js, the DOM or `i18n.js`.
 - Listed places come from `assets/loc` (`openPlace`), any other point from live map tiles (`fetchPlace`, `live.js`, `city-worker.js`). Both have to give the same kind of object, so test a change to places or cities with one of each. A few places stay in memory; older ones are disposed of.
+- A target within `NEARBY` km of a loaded or listed place does not load a place of its own. `movePlace` makes one that shares the maps of its `home`: `d.shift` is the target as seen from the home's centre, `uShift` the same in shaders. Textures and `d.pack` are measured from the home, everything else in `d` (`list`, `bridges`, `st`) from the target. So a lookup in a map needs the shift added, and new data has to be fetched around the home's `lat`/`lon`. `widen` then fetches the part of the city that is missing. `flyTo` slides across (`glideTo`) up to `CLOSE` km and climbs only beyond that. Test a change to places with a moved target too.
 
 ## Speed
 

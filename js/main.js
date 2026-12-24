@@ -3,8 +3,8 @@ import { LOCATIONS } from './locations.js';
 import { loadJSON } from './assets.js';
 import { prefetch } from './decode.js';
 import { simulate, casualties, windSpeed, MATERIALS } from './physics.js';
-import { toLocal, toLatLon } from './geo.js';
-import { loadPeople, loadCities, peopleTable, density, search, nearest, country } from './people.js';
+import { distance, toLocal, toLatLon } from './geo.js';
+import { loadPeople, loadCities, peopleSoon, peopleTable, density, search, nearest, country } from './people.js';
 import { Sound } from './sound.js';
 import { Capture, hand } from './media.js';
 import { STORIES } from './stories.js';
@@ -123,10 +123,11 @@ async function choose(loc) {
   voyage.close(); state.moved = 0; stop(); leaveStreet(); if (pinned?.on || story) leaveCompare(true); if (!story) document.body.classList.remove('story'); state.loc = loc; busy = true; sim = null; const mine = ++token; $('report').hidden = true; $('probe').hidden = true;
   for (const b of $('places').children) b.dataset.id === loc.id ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current');
   mode('aim'); remember(); labels(); note(); showSize();
-  if (loc.live && !loc.table) Promise.all([loadPeople(), loadCities().catch(() => {})]).then(() => { describe(loc); if (state.loc !== loc) return; if (token === mine) { note(); labels(); } if (sim && body.dataset.mode === 'impact' && !story) report(); }).catch(() => { loc.unknown = true; note(); });
-  world.diameter = state.diameter / 1000;
+  world.diameter = state.diameter / 1000; const flight = world.flyTo(loc, () => world.aimView(state.diameter / 1000)); flight.catch(() => {});
+  if (loc.live && !loc.table) Promise.all([loadPeople(), loadCities().catch(() => {}), Promise.race([flight.catch(() => {}), wait(1700)])]).then(async () => {
+    const table = await peopleSoon(loc.lat, loc.lon, pop.km); loc.table ??= table; describe(loc); if (state.loc !== loc) return; if (token === mine) { note(); labels(); } if (sim && body.dataset.mode === 'impact' && !story) report(); }).catch(() => { loc.unknown = true; note(); });
   const slow = setTimeout(() => say(t('Loading {place}', { place: loc.name })), 1600);
-  try { const ok = await world.flyTo(loc, () => world.aimView(state.diameter / 1000)); if (!ok) return; const d = world.place; say(d?.problem && !d.levels.includes(0) ? t('No close-up map could be loaded here, so the ground looks blurry. The impact still works.') : ''); if (d?.problem) setTimeout(() => { if (state.loc === loc) say(''); }, 6000); }
+  try { if (!await flight) return; const d = world.place; say(d?.problem && !d.levels.includes(0) ? t('No close-up map could be loaded here, so the ground looks blurry. The impact still works.') : ''); if (d?.problem) setTimeout(() => { if (state.loc === loc) say(''); }, 6000); }
   catch (e) { console.error(e); say(t('Couldn’t load {place}. Check your connection, then pick it again.', { place: loc.name })); }
   finally { clearTimeout(slow); if (state.loc === loc) busy = false; }
 }
@@ -139,7 +140,7 @@ function note() {
 /** A place that isn't in the list: any point the visitor clicked or searched for. */
 const degrees = (lat, lon) => `${nf(Math.abs(lat), 1)}° ${t(lat < 0 ? 'S' : 'N')}, ${nf(Math.abs(lon), 1)}° ${t(lon < 0 ? 'W' : 'E')}`;
 function anywhere(lat, lon, city) {
-  const loc = { id: `at:${lat.toFixed(3)},${lon.toFixed(3)}`, live: true, lat, lon, name: city?.name ?? degrees(lat, lon), place: city ? country(city.cc) : '', people: city ? city.k * 1000 : 0, chosen: !!city };
+  const loc = { id: `at:${lat.toFixed(3)},${lon.toFixed(3)}`, live: true, lat, lon, name: city?.name ?? degrees(lat, lon), place: city ? country(city.cc) : '', people: city ? city.k * 1000 : 0, chosen: !!city, home: LOCATIONS.find(l => l.city && distance(l.lat, l.lon, lat, lon) < 9) };
   return loc;
 }
 function describe(loc) {
