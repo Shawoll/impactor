@@ -5,6 +5,7 @@ Architecture of the app, for coding agents. Commands, project rules and how to r
 ## Who does what
 
 - `main.js` owns the interface, `state` (what is about to fall) and `sim` (what fell). `loop()` runs every frame. `drop()` is the whole sequence: `voyage.arrive()` → `simulate()` → `world.prepare(sim)` → `world.fall()` → playback.
+- `insets()` in `main.js` tells the camera how much of the screen the panels cover, and puts the height of the button block in `--dock`. On phones the panels stand on `--dock`; the buttons wrap to a different number of rows by language and mode, so never use a fixed distance there.
 - `physics.js` is pure and in SI units: `simulate(input)` returns the crater, zones, energies and functions of distance under `at`. Nothing in it knows about drawing.
 - `scene.js` (`World`) draws everything on the ground and owns the cameras. It takes `sim` and never works out damage itself.
 - `voyage.js` (`Voyage`) runs what leaves the normal timeline: arrival, orbits, rescue, the land and the Earth in the years after. It reaches the app only through the object `main.js` passes to its constructor, so something new it needs from `main.js` has to be added there.

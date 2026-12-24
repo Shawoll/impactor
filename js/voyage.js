@@ -19,6 +19,8 @@ export class Voyage {
   }
   get space() { return this.app.world.space; }
   get name() { return this.app.state.object ? this.app.state.object.name : t('The asteroid'); }
+  /** The same in the middle of a sentence. */
+  get named() { const o = this.app.state.object; return !o ? t('the asteroid') : o.id === 'dinosaur-killer' ? t('the dinosaur killer') : o.name; }
   get rock() { const s = this.app.state; return { ...s, density: s.density || MATERIALS[s.material].density }; }
 
   // ---- Every frame ----
@@ -80,7 +82,7 @@ export class Voyage {
     await app.dip(() => { this.close(); app.mode('mission'); this.space.openMap(meet.body, { earth: meet.earth, day: -200, far: clamp(far, 1.6, 3.4) }); this.space.pushed = null; });
     const W = this.plan, ask = Object.entries({ probe: t('Heavy probe'), nuke: t('Nuclear blast'), tug: t('Gravity tractor'), move: t('Move people away') });
     const about = { probe: t('Rams it at 10 km/s. NASA’s DART did this in 2022; this one is 13 times heavier.'), nuke: t('A one-megaton bomb goes off beside it. That pushes the asteroid, or blows it apart.'), tug: t('A 20-tonne spacecraft hovers next to it for years and pulls it aside with its own gravity.'), move: t('Leave the asteroid alone and empty the danger zone. About a million people a day can get out.') };
-    this.panel(`<h2>${t('Try to stop it')}</h2><p>${t('What if {name} were on course for {place}? It would have to pass at least {km} further out to miss Earth.', { name: this.name, place: state.loc.name, km: dist(deflect(this.rock, W).need * 1000) })}</p>
+    this.panel(`<h2>${t('Try to stop it')}</h2><p>${t('What if {name} were on course for {place}? It would have to pass at least {km} further out to miss Earth.', { name: this.named, place: state.loc.name, km: dist(deflect(this.rock, W).need * 1000) })}</p>
       <label class="slide">${t('Warning')} <b id="warnOut"></b><input id="warn" type="range" min="0" max="1000" value="${warnTo(W.warning)}"></label>
       <fieldset class="pick"><legend>${t('What do you do?')}</legend>${ask.map(([id, n]) => `<input type="radio" name="method" id="do-${id}" value="${id}" ${W.method === id ? 'checked' : ''}><label for="do-${id}">${n}</label>`).join('')}</fieldset>
       <p id="aboutIt" class="small"></p><label class="slide" id="manyBox">${t('How many')} <b id="manyOut"></b><input id="many" type="range" min="1" max="20" value="${W.count}"></label><p id="lead" class="small"></p>

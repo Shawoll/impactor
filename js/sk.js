@@ -192,6 +192,7 @@ export const SK = {
   "Couldn’t load the map data. Check your connection and reload. Opening the file directly doesn’t work: it needs a web server.":
     "Mapové údaje sa nepodarilo načítať. Skontrolujte pripojenie a obnovte stránku. Súbor sa nedá otvoriť priamo z disku, potrebuje webový server.",
   "The asteroid": "Asteroid",
+  "the asteroid": "asteroid",
   "{name} passes the Moon. {time} to go.": "{name} míňa Mesiac. Do dopadu: {time}.",
   "{km} to go. It covers {v} km every second.": "Zostáva {km}. Každú sekundu ubehne {v} km.",
   "{n} million km": "{n} mil. km",

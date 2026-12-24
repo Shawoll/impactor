@@ -57,10 +57,11 @@ const say = t => { $('status').textContent = t; };
 
 function insets() {
   if (!world) return;
-  const wide = innerWidth > 1080, m = body.dataset.mode;
+  const wide = innerWidth > 1080, m = body.dataset.mode, dock = document.querySelector('.dock').offsetHeight;
+  document.documentElement.style.setProperty('--dock', `${dock}px`);   // panels on phones stand on top of the buttons, however many rows those take
   world.inset = { left: m === 'globe' ? (wide ? 330 : 0) : 0, right: ['impact', 'aim', 'path', 'mission', 'after'].includes(m) && innerWidth > 720 ? 330 : 0, bottom: m === 'globe' ? (wide ? 0 : -innerHeight * (innerWidth > 720 ? 0.34 : 0.5)) : m === 'aim' || m === 'impact' || m === 'after' ? (wide ? 110 : 200) : 0 };
-  if (innerWidth <= 720 && ['path', 'mission', 'after'].includes(m)) world.inset.bottom = $('voyage').offsetHeight + (m === 'after' ? 150 : 0);
-  if (m === 'aim') { const h = $('settings').closest('.dock').offsetHeight; document.documentElement.style.setProperty('--dock', `${h}px`); if (innerWidth <= 720) world.inset.bottom = h + $('rock').offsetHeight - 160; }
+  if (innerWidth <= 720 && ['path', 'mission', 'after'].includes(m)) world.inset.bottom = $('voyage').offsetHeight + (m === 'after' ? dock - 20 : 0);
+  if (m === 'aim' && innerWidth <= 720) world.inset.bottom = dock + $('rock').offsetHeight - 160;
   if (story) world.inset = { left: 0, right: 0, bottom: 150 };
   if (m === 'impact' && innerWidth <= 720) world.inset.bottom = innerHeight * 0.5;
 }
@@ -444,7 +445,7 @@ function wire() {
   let down = null; v.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; $('probe').hidden = true; $('probe').classList.remove('held'); });
   v.addEventListener('pointerup', e => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 6) tap(e); });
   addEventListener('wheel', () => { $('probe').classList.remove('held'); $('probe').hidden = true; }, { passive: true });
-  addEventListener('resize', insets);
+  addEventListener('resize', insets); new ResizeObserver(insets).observe(document.querySelector('.dock'));
   addEventListener('keydown', e => { if (e.code === 'Space' && ['impact', 'street', 'compare', 'after'].includes(body.dataset.mode) && !/BUTTON|INPUT/.test(document.activeElement.tagName)) { e.preventDefault(); $('play').click(); }
     const go = { ArrowLeft: [-40, 0], ArrowRight: [40, 0], ArrowUp: [0, 30], ArrowDown: [0, -30], '+': 0.85, '=': 0.85, '-': 1.18 }[e.key];
     if (go && world.space.on && world.space.on !== 'near' && document.activeElement.tagName !== 'INPUT') { Array.isArray(go) ? world.space.orbit(...go) : world.space.zoom(go); return; }
