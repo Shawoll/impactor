@@ -74,6 +74,16 @@ export const STREET = { motorway: 1, trunk: 2, primary: 3, secondary: 4, tertiar
 export const WIDTH = [0, 22, 17, 15, 12.5, 10, 7.5, 4.5, 4];
 export const UNIT = 0.0005;   // half a metre
 
+/** The parts of a line inside its tile. Tiles overlap a little, and a bridge drawn by both would lie on itself. */
+function within(line, e) {
+  const out = []; let part = null;
+  for (let i = 1; i < line.length; i++) {
+    const [x, y] = line[i - 1], [X, Y] = line[i], dx = X - x, dy = Y - y; let a = 0, b = 1;
+    for (const [p, q] of [[-dx, x], [dx, e - x], [-dy, y], [dy, e - y]]) if (p === 0) { if (q < 0) b = -1; } else if (p < 0) a = Math.max(a, q / p); else b = Math.min(b, q / p);
+    if (a >= b) { part = null; continue; } if (!part || a > 0) out.push(part = [[x + dx * a, y + dy * a]]); part.push([x + dx * b, y + dy * b]); if (b < 1) part = null;
+  }
+  return out;
+}
 /** Buildings, bridges and streets in one tile, in local km around lat0, lon0. Streets are measured from (cx, cz). */
 export function cityFromTile(buf, z, tx, ty, lat0, lon0, cx0 = 0, cz0 = 0) {
   const t = decode(buf, ['building', 'transportation', 'landcover']), n = 2 ** z, buildings = [], bridges = [], streets = [];
@@ -96,7 +106,7 @@ export function cityFromTile(buf, z, tx, ty, lat0, lon0, cx0 = 0, cz0 = 0) {
   const tr = t.transportation; if (tr) for (const f of tr.features) {
     const kind = STREET[f.props.class]; if (kind && f.props.brunnel !== 'tunnel' && !(f.props.brunnel === 'bridge' && kind < 6)) for (const line of f.rings) trace(kind, tr.extent, line);
     if (f.props.brunnel !== 'bridge' || !['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'rail', 'minor'].includes(f.props.class) || f.props.ramp) continue;
-    for (const line of f.rings) if (line.length > 1) bridges.push({ kind: f.props.class, line: line.map(q => place(tr.extent, q)) });
+    for (const ring of f.rings) for (const line of within(ring, tr.extent)) bridges.push({ kind: f.props.class, line: line.map(q => place(tr.extent, q)) });
   }
   return { buildings, bridges, streets };
 }

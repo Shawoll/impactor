@@ -496,19 +496,20 @@ void main(){
 
 /** Real buildings: one stretched box per footprint, knocked over as the shock passes. */
 /** What the shock does to a building. Shared by the building and by the ruin that takes its place. */
-const DAMAGE = /* glsl */`
+const damageBy = luck => /* glsl */`
 in vec3 position; in vec3 normal;
 in vec2 iPos; in vec3 iSize; in float iAng; in vec4 iMisc; in float iRuin;   // iMisc: ground, lift, height of the whole building, kind. iRuin: number of its ruin
 uniform float uShockR; uniform float uZone[5]; uniform float uCityOn; uniform vec2 uRuins;   // uRuins: the numbers of the first ruin drawn in detail and of the one after the last
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 void damage(out float r, out float rnd, out float k, out float severe, out float broken, out float keep){
-  r = length(iPos); rnd = hash(floor((iPos + uShift) * 9170.0) * 0.01);
+  r = length(iPos); rnd = ${luck};
   k = uShockR > 0.0 ? smoothstep(0.0, 0.05 + uShockR * 0.02, uShockR - r - rnd * 0.03) : 0.0;
   severe = 1.0 - smoothstep(0.92, 1.12, r / max(uZone[1], 1e-4));
   float some = (1.0 - smoothstep(0.3, 1.0, (r - uZone[1]) / max(uZone[2] - uZone[1], 1e-4))) * step(rnd, 0.75);
   broken = k * max(severe, some * 0.8);
   keep = step(1.12, craterNear(iPos)) * uCityOn * (1.0 - step(rnd * 0.9 + 0.05, broken * uLand.w));   // in time the ruins go, one by one
 }`;
+const DAMAGE = damageBy('hash(floor((iPos + uShift) * 9170.0) * 0.01)');
 const BUILDING_BODY = DAMAGE + /* glsl */`
 vec3 building(out float broken, out float rnd, out vec3 nrm, out vec2 wall){
   float r, k, severe, keep; damage(r, rnd, k, severe, broken, keep); vec2 d = iPos / max(r, 1e-5);
@@ -676,6 +677,80 @@ void main(){
   col += vec3(3.0, 0.75, 0.1) * burn * (1.0 - 0.75 * far) * step(0.72, fract(vRnd * 31.0)) * smoothstep(0.45, 0.75, texture(uN, (top > 0.5 ? vRoof * 0.6 + vRnd : vWall) * 40.0 + vec2(0.0, -uTime * 0.3)).g);
   col = mix(col, vec3(0.75, 0.85, 0.9) * 0.5, uMesh * 0.25);
   outColor = vec4(col, 1.0);
+}`;
+
+/**
+ * Bridges and landmarks (structures.js). Not instances but one mesh: `position` is measured from the anchor `iPos`, so a wing of a castle or a stretch of deck falls as one.
+ * iMisc: ground, luck, height of the whole, kind of surface (FACE). aUv: along the face, height (or km along a deck), width of the face.
+ */
+const STRUCT_BODY = damageBy('iMisc.y') + /* glsl */`
+in vec3 aUv; in float aTint;
+vec3 structure(out float broken, out float rnd, out float cut){
+  float r, k, severe, keep; damage(r, rnd, k, severe, broken, keep); cut = keep / max(uCityOn, 1e-4); vec2 d = iPos / max(r, 1e-5);
+  float lump = hash(floor((iPos + uShift + position.xz) * 9170.0) * 0.01 + floor(position.y * 4000.0) * 0.37);
+  bool wall = iMisc.w > 0.5 && iMisc.w < 1.5 || iMisc.w > 5.5 && iMisc.w < 6.5, pier = iMisc.w > 7.5, deck = !pier && (iMisc.w > 6.5 || iMisc.w > 2.5 && iMisc.w < 4.5);
+  float left = 0.04 + 0.2 * lump; if (wall) left = 0.05 + 0.5 * lump * lump; if (pier) left = 0.45 + 0.55 * fract(lump * 7.0); if (deck) { float h = hash(vec2(floor(aUv.y * 28.0), floor(rnd * 997.0))); left = h < 0.55 ? 0.08 + 0.2 * h : h; }      // walls break unevenly; of a bridge the piers stay, with spans hanging between them
+  float fall = mix(1.0, left * (0.6 + 0.4 * smoothstep(0.1, 0.02, position.y)), broken); if (deck || pier) lump = 0.3;
+  vec3 q = vec3(position.x, position.y * fall, position.z); q.xz *= 1.0 + broken * (lump - 0.3) * 0.5; q.xz += d * broken * (rnd * 0.006 + position.y * 0.25 * (0.4 + lump));
+  return onSphere(iPos + q.xz * uCityOn, max(iMisc.x, 0.0) * uExag + q.y * uCityOn);
+}`;
+export const structVert = SURFACE + STRUCT_BODY + /* glsl */`
+uniform mat4 projectionMatrix, viewMatrix;
+out vec3 vW, vN, vUv; out float vBroken, vCut; flat out float vRnd, vKind, vH; flat out vec3 vTint; out vec2 vC;
+void main(){
+  vW = structure(vBroken, vRnd, vCut); vN = normal; vUv = aUv; vC = iPos; vKind = iMisc.w; vH = iMisc.z;
+  vTint = vec3(floor(aTint / 65536.0), floor(mod(aTint, 65536.0) / 256.0), mod(aTint, 256.0)) / 255.0;
+  gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
+}`;
+export const structShadowVert = SURFACE + STRUCT_BODY + BEND + /* glsl */`
+uniform mat4 uShadowM;
+void main(){ float a, b, c; gl_Position = bent(uShadowM * vec4(structure(a, b, c), 1.0)); if (c < 0.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0); }`;
+export const structFrag = /* glsl */`
+precision highp float;` + CONST + LIGHTING + /* glsl */`
+uniform sampler2D uN; uniform vec3 cameraPosition; uniform float uMesh; uniform vec4 uLand;
+in vec3 vW, vN, vUv; in float vBroken, vCut; flat in float vRnd, vKind, vH; flat in vec3 vTint; in vec2 vC;
+out vec4 outColor;
+float h1(vec2 p){ return fract(sin(dot(p, vec2(12.99, 78.23))) * 43758.5); }
+float line(float d, float w, float px){ return smoothstep(w + px, w - px, abs(d)); }
+void main(){
+  if (vCut < 0.99) discard;
+  if (vBroken > 0.3 && (vKind > 6.5 && vKind < 7.5 || vKind > 2.5 && vKind < 4.5)) {      // spans that broke off and sank
+    float s = vUv.y * 30.0 + 0.35 * texture(uN, vW.xz * 45.0).g, id = floor(s); if (h1(vec2(id, floor(vRnd * 997.0))) < 0.42 * smoothstep(0.3, 0.8, vBroken)) discard;
+  }
+  vec3 n = normalize(vN), v = normalize(cameraPosition - vW); if (dot(n, v) < 0.0) n = -n;
+  vec3 m = vUv * 1000.0; vec2 px = max(fwidth(m.xy), vec2(1e-4)); float r = length(vC), up = step(0.5, n.y);
+  float dirt = texture(uN, vUv.xy * vec2(9.0, 4.0) + vRnd).g * 0.6 + texture(uN, vUv.xy * 43.0).b * 0.4; vec3 alb = vTint * (0.78 + 0.44 * dirt);
+  float blown = smoothstep(r - 0.02, r + 0.06, uShockR) * step(0.001, uShockR) * (1.0 - smoothstep(uZone[4] * 0.45, uZone[4] * 0.95, r)), dusk = smoothstep(0.12, -0.02, uSun.y), win = 0.0, on = 0.0, id = 0.0;
+  if (vKind > 0.5 && vKind < 1.5) {      // plaster or stone with rows of windows
+    float cols = max(1.0, floor(m.z / 3.9 + 0.3)); vec2 cell = vec2((m.x / m.z + 0.5) * cols, m.y / 4.3), f = abs(fract(cell) - 0.5), w = fwidth(cell); vec2 open = vec2(0.17, 0.25); float far = smoothstep(0.25, 0.7, max(w.x, w.y));
+    win = (1.0 - smoothstep(open.x, open.x + w.x, f.x)) * (1.0 - smoothstep(open.y, open.y + w.y, f.y)); float frame = (1.0 - smoothstep(open.x + 0.05, open.x + 0.05 + w.x, f.x)) * (1.0 - smoothstep(open.y + 0.04, open.y + 0.04 + w.y, f.y)) - win;
+    win = mix(win, 0.17, far) * step(0.0, m.y) * step(2.2, m.z); id = fract(sin(dot(floor(cell) + floor(vC * 9000.0), vec2(12.99, 78.23))) * 43758.5); on = step(0.72, id); alb *= 1.0 + 0.25 * frame * (1.0 - far); alb = mix(alb, vec3(0.02, 0.026, 0.032), win * (0.85 + 0.15 * blown));
+  } else if (vKind > 1.5 && vKind < 2.5) alb *= 0.86 + 0.28 * mix(0.5, smoothstep(0.2, 0.6, abs(fract(m.y * 2.6) - 0.5) * 2.0), 1.0 - smoothstep(0.25, 0.8, px.y * 2.6));      // rows of tiles
+  else if (vKind > 2.5 && vKind < 3.5) {      // roadway: lanes, dashes and edge lines
+    alb = vec3(0.105, 0.107, 0.11) * (0.75 + 0.5 * dirt); float lanes = max(2.0, floor(m.z / 3.4)), q = (m.x / m.z + 0.5) * lanes, k = floor(q + 0.5), d = (q - k) * m.z / lanes, fade = smoothstep(1.2, 0.3, px.x);
+    float edge = line(abs(m.x) - m.z * 0.5 + 0.45, 0.08, px.x), dash = line(d, 0.07, px.x) * step(0.5, k) * step(k, lanes - 0.5) * step(fract(m.y / 9.0), 0.4); alb = mix(alb, vec3(0.6, 0.59, 0.55), max(edge, dash) * fade * 0.8);
+  } else if (vKind > 3.5 && vKind < 4.5) {      // tracks in ballast
+    float two = m.z > 7.0 ? 1.0 : 0.0, x = abs(mix(m.x, abs(m.x) - m.z * 0.25, two)), fade = smoothstep(0.9, 0.2, max(px.x, px.y)); alb = vec3(0.2, 0.185, 0.17) * (0.7 + 0.6 * dirt); alb = mix(alb, vec3(0.3, 0.29, 0.27), fade * step(x, 1.25) * step(fract(m.y / 0.65), 0.4)); alb = mix(alb, vec3(0.34, 0.3, 0.27), fade * line(x - 0.72, 0.05, px.x));
+  } else if (vKind > 5.5 && vKind < 6.5) {      // tall pointed windows between buttresses
+    float cols = max(1.0, floor(m.z / 6.2 + 0.4)), w = m.z / cols, x = (fract((m.x / m.z + 0.5) * cols) - 0.5) * w, arch = m.y - 11.0, half_ = arch > 0.0 ? 1.15 * sqrt(max(0.0, 1.0 - arch / 2.4)) : 1.15, far = smoothstep(1.0, 3.0, px.x);
+    win = smoothstep(half_ + px.x, half_ - px.x, abs(x)) * step(4.0, m.y) * step(m.y, 13.4) * step(3.0, w); alb *= 1.0 + (0.3 * smoothstep(w * 0.5 - 0.75, w * 0.5 - 0.7, abs(x)) + 0.25 * smoothstep(half_ + 0.35 + px.x, half_ + 0.35, abs(x)) * step(3.7, m.y) * step(m.y, 13.9)) * (1.0 - far); win *= 1.0 - 0.6 * line(x, 0.06, px.x) - 0.3 * line(fract(m.y / 1.6) - 0.5, 0.03, px.y); alb = mix(alb, vec3(0.03, 0.035, 0.045), win * 0.9); on = 0.8; id = 0.5;
+  } else if (vKind > 4.5 && vKind < 5.5) { win = 1.0 - 0.8 * line(fract(m.x / 1.4) - 0.5, 0.04, fwidth(m.x / 1.4)); on = 0.7; id = 0.6; alb = mix(alb, vec3(0.01), blown); }
+  if (vBroken > 0.0) {
+    vec2 q = vW.xz + vW.y * vec2(0.7, 0.4); vec3 a = texture(uN, q * 60.0 + vRnd).rgb, b = texture(uN, q * 170.0).rgb; float w = clamp(vBroken * 1.2, 0.0, 0.9);
+    alb = mix(alb, mix(vec3(0.17, 0.155, 0.14), vTint * 0.6, 0.3) * (0.45 + 1.1 * a.b) * (1.0 - 0.6 * smoothstep(0.56, 0.4, a.g * 0.6 + b.r * 0.4)), w); n = normalize(n + vec3(a.r - 0.5, 0.0, b.g - 0.5) * 2.0 * w); win *= 1.0 - w;
+  }
+  if (uLand.y > 0.0) alb = mix(alb, vec3(0.045, 0.068, 0.024) * (0.6 + 0.8 * dirt), vBroken * smoothstep(0.1, 0.7, uLand.y) * (0.45 + 0.5 * up));
+  float ndl = max(dot(n, uSun), 0.0), sh = ndl > 0.0 ? mix(1.0, sunShadow(vW, n, 1.4 + 1.6 * (1.0 - ndl)), smoothstep(0.0, 0.06, ndl)) : 1.0, day = smoothstep(-0.14, 0.35, uSun.y);
+  vec3 col = alb * (sunTint(uSun.y) * 3.1 * sh * (1.0 - 0.75 * uDust) * ndl + vec3(0.24, 0.36, 0.56) * (0.65 + 0.35 * n.y) * (1.0 - 0.6 * uDust) * day + moonLight(n) + flashLight(vW, n));
+  vec3 rf = reflect(-v, n); float fr = pow(1.0 - max(dot(n, v), 0.0), 4.0);
+  col += win * (0.1 + 0.9 * fr) * (1.0 - blown) * (mix(vec3(0.5, 0.55, 0.58), vec3(0.13, 0.24, 0.46), smoothstep(0.0, 0.6, rf.y)) * day * (1.0 - 0.6 * uDust) + sunTint(uSun.y) * 9.0 * pow(max(dot(rf, uSun), 0.0), 240.0) * sh);
+  if (dusk > 0.0) {      // floodlit walls, lit windows and street lamps, until the shock cuts the power
+    float power = (1.0 - smoothstep(uZone[4] * 0.7, uZone[4] * 0.6, r) * step(r, uShockR)) * (1.0 - vBroken) * dusk; col += vec3(1.0, 0.62, 0.28) * win * on * power * (0.35 + 0.5 * id);
+    if (vKind < 2.5 || vKind > 5.5 && vKind < 6.5) col += alb * vec3(1.0, 0.72, 0.4) * power * (1.0 - win) * (vKind > 0.5 ? 0.45 : 0.22) * (0.4 + 0.6 * exp(-m.y / 25.0)); else if (vKind < 4.5) col += alb * vec3(1.0, 0.7, 0.35) * power * (0.5 + 2.2 * smoothstep(0.42, 0.0, abs(fract(m.y / 32.0) - 0.5)));
+  }
+  float burn = uIgnite > 0.0 ? uFire * (1.0 - smoothstep(0.6, 1.0, r / uIgnite)) : 0.0;
+  if (burn > 0.0 && vKind < 2.5) col += vec3(2.4, 0.6, 0.08) * burn * vBroken * step(0.4, fract(vRnd * 31.0)) * smoothstep(0.66, 0.9, texture(uN, vW.xz * 40.0 + vec2(0.0, -uTime * 0.3)).g);
+  outColor = vec4(mix(col, vec3(0.75, 0.85, 0.9) * 0.5, uMesh * 0.25), 1.0);
 }`;
 
 /**

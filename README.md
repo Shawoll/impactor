@@ -52,9 +52,11 @@ Push this folder to a repository, then choose **Settings > Pages > Deploy from a
 | `js/scene.js` | Rendering, cameras, the timed impact sequence, the ground view and the split screen |
 | `js/live.js` | Turns live map tiles into patches the renderer can use |
 | `js/city-worker.js`, `js/mvt.js` | Fetch and unpack OpenStreetMap buildings and streets, and draw the street map, off the main thread |
-| `js/city.js` | Setbacks, roofs, courtyards, gabled houses and bridges, by regional building style; balconies and cornices near someone on the ground (footprints are real, façades invented) |
+| `js/city.js` | Setbacks, roofs, courtyards, and gabled houses, by regional building style; balconies and cornices near someone on the ground (footprints are real, façades invented) |
 | `js/cars.js` | The shapes of cars near someone on the ground (invented) |
 | `js/traffic.js` | Cars on the real streets, moving and parked (decorative: their number and speed are invented) |
+| `js/structures.js` | Bridges and landmarks as one mesh: decks, piers, suspension bridges (courses are real; heights, piers and towers are guessed) |
+| `js/landmarks.js` | Landmarks with a shape of their own, so far in Bratislava: the castle, the UFO bridge, the Apollo and Old bridges, St Martin’s, Michael’s Gate, the Blue Church, Slovak Radio, the Kamzík tower (plans and heights from OpenStreetMap; windows, colours and details simplified) |
 | `js/ruins.js` | What is left of a building close by: broken walls, a heap of rubble, slabs and beams (which buildings fall follows the pressure, how they break is invented) |
 | `js/trees.js` | The trees near someone on the ground: trunk, branches and leaves (invented shapes) |
 | `js/land.js` | The land after an impact: the one-off shape of each scar, and what changes over fifty thousand years |
@@ -75,6 +77,10 @@ Push this folder to a repository, then choose **Settings > Pages > Deploy from a
 | `vendor/three.min.js` | The parts of three.js r187 that are used, bundled |
 | `tools/build_assets.py`, `tools/build_bridges.mjs` | Rebuild `assets/` from public sources |
 | `AGENTS.md`, `js/AGENTS.md` | Notes for coding agents: commands, rules, architecture. Each `CLAUDE.md` only points to them |
+
+## Add a landmark
+
+Add an entry to `SITES` in `js/landmarks.js`: where it is, which plain buildings it replaces (`clear`), and a function that puts it together from boxes, rings, roofs and beams in metres. The outlines and heights of `building:part` in OpenStreetMap are a good start.
 
 ## Add a place
 
@@ -122,7 +128,7 @@ The parts in space are simpler still:
 - Blue Marble and Black Marble: NASA Earth Observatory, NASA GIBS.
 - Clouds: Solar System Scope, CC BY 4.0.
 - Elevation: Mapzen Terrain Tiles on AWS (SRTM, GMTED2010, ETOPO1 and others).
-- Buildings, bridges, streets, parks and water: © OpenStreetMap contributors, ODbL. Water keyed from EOX's Terrain Light rendering; live buildings from OpenFreeMap, schema by OpenMapTiles. Missing heights, roof shapes and setbacks are guessed.
+- Buildings, bridges, streets, parks and water: © OpenStreetMap contributors, ODbL. Water keyed from EOX's Terrain Light rendering; live buildings from OpenFreeMap, schema by OpenMapTiles. Missing heights, roof shapes and setbacks are guessed, and so are the heights, piers and most towers of bridges.
 - Towns: GeoNames, CC BY 4.0.
 - Population: Kontur Population 2023, CC BY 4.0.
 - Orbits: NASA JPL Small-Body Database. Chelyabinsk's is from Popova and others (2013).

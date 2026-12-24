@@ -7,7 +7,8 @@ import { mulberry, readPatch, groundAt, footprints, HALF } from './decode.js';
 import { work } from './work.js';
 import { LOCATIONS } from './locations.js';
 import { Live } from './live.js';
-import { dress, joined, moved, roofOf, styleOf } from './city.js';
+import { spared } from './landmarks.js';
+import { SHARES, dress, joined, moved, roofOf, styleOf } from './city.js';
 import { ruinShape } from './ruins.js';
 import { toLatLon, toLocal } from './geo.js';
 import { windSpeed } from './physics.js';
@@ -163,7 +164,7 @@ export class World {
       for (const [o, to] of [[m, this.scene], [m.shade, this.shadowScene]]) { o.frustumCulled = false; o.renderOrder = -2; to.add(o); }   // before the ground, whose pixels cost more and are then skipped wherever a building hides them
       m.visible = false; return m;
     };
-    this.boxes = solid(G.buildingVert, G.buildingFrag, G.buildingShadowVert); this.houses = solid(G.buildingVert, G.buildingFrag, G.buildingShadowVert); this.ruins = solid(G.ruinVert, G.ruinFrag, G.ruinShadowVert);
+    this.boxes = solid(G.buildingVert, G.buildingFrag, G.buildingShadowVert); this.houses = solid(G.buildingVert, G.buildingFrag, G.buildingShadowVert); this.ruins = solid(G.ruinVert, G.ruinFrag, G.ruinShadowVert); this.works = solid(G.structVert, G.structFrag, G.structShadowVert); this.works.material.side = T.DoubleSide; this.solids = [this.boxes, this.houses, this.ruins, this.works];
     this.trees = solid(G.treeVert, G.treeFrag, G.treeShadowVert); this.trees.geometry = this.trees.shade.geometry = treeGeometry(TREES);
     for (const m of [this.trees, this.trees.shade]) Object.assign(m.material.uniforms, { uNear: { value: 0 }, uSway: { value: 0 } });
     // The same trees in detail, for whoever stands among them. The field is centred on them, so the first random number tells how near a tree is
@@ -218,16 +219,16 @@ export class World {
     // Graphics drivers finish the job only at the first real draw, so draw everything once behind the loading screen
     try {
       const one = (n, o) => { const g = new T.BufferGeometry(); for (const [k, w] of o) g.setAttribute(k, new T.BufferAttribute(new Float32Array(n * w), w)); return g; }, dust = one(3, [['aPos', 4], ['aSeed', 4], ['aAt', 1], ['position', 3]]);
-      const p = this.cityGeometry([{ x: 0, z: 0, w: 0.02, d: 0.02, h: 0.01, a: 0 }, { x: 0.1, z: 0, w: 0.04, d: 0.04, h: 0.03, a: 0 }], [], { loc: { lat: 28, lon: 2 }, levels: [], h: [] }), was = hidden.map(o => o.geometry);
+      const p = this.cityGeometry([{ x: 0, z: 0, w: 0.02, d: 0.02, h: 0.01, a: 0 }, { x: 0.1, z: 0, w: 0.04, d: 0.04, h: 0.03, a: 0 }], [{ kind: 'primary', line: [[0, 0.1], [0.2, 0.1]] }], { loc: { lat: 28, lon: 2 }, levels: [], h: [] }), was = hidden.map(o => o.geometry);
       hidden.forEach(o => { o.visible = true; if (o === this.rubble || o === this.puffs || o === this.smoke) o.geometry = dust; });
-      [this.boxes, this.houses, this.ruins].forEach((m, i) => { m.geometry = m.shade.geometry = p[i]; }); this.cars.geometry.instanceCount = 1;
-      const shades = [this.boxes, this.houses, this.ruins, this.trees].map(m => m.shade); shades.forEach(m => { m.visible = true; });
+      this.solids.forEach((m, i) => { m.geometry = m.shade.geometry = p[i]; }); this.cars.geometry.instanceCount = 1;
+      const shades = [...this.solids, this.trees].map(m => m.shade); shades.forEach(m => { m.visible = true; });
       r.setRenderTarget(this.shadowRT); r.clear(); r.render(this.shadowScene, this.camera); await breathe();
       const all = this.scene.children, seen = all.map(o => o.visible); r.setRenderTarget(this.rtScene); r.clear();
       for (const o of all) { all.forEach(q => { q.visible = q === o; }); r.setRenderTarget(this.rtScene); r.render(this.scene, this.camera); await breathe(); }
       all.forEach((o, i) => { o.visible = seen[i]; }); done('first'); await breathe();
       this.ray.uDepth.value = this.rtScene.depthTexture; this.pass(this.volume, this.rtVol);
-      r.setRenderTarget(null); hidden.forEach((o, i) => { o.visible = false; o.geometry = was[i]; }); [this.boxes, this.houses, this.ruins].forEach(m => { m.shade.geometry = m.geometry; }); p.forEach(g => g.dispose()); dust.dispose(); this.shadowDirty = true; await this.space.warm(); done('space');
+      r.setRenderTarget(null); hidden.forEach((o, i) => { o.visible = false; o.geometry = was[i]; }); this.solids.forEach(m => { m.shade.geometry = m.geometry; }); p.forEach(g => g.dispose()); dust.dispose(); this.shadowDirty = true; await this.space.warm(); done('space');
     } catch (e) { console.warn('Warm-up:', e.message); }
   }
 
@@ -340,7 +341,7 @@ export class World {
     const [x, z] = d.shift, { lat, lon } = home.loc, c = await this.live.city({ lat0: lat, lon0: lon, cx: x, cz: z, reach: 4.4, cap: 42000 }); if (d.gone || home.gone) return;
     const news = c.buildings.filter(b => !this.knows(home, b.x, b.z)), bridges = c.bridges.filter(b => !this.knows(home, ...b.line[0]));
     if (news.length) {
-      const extra = dress(news, bridges, (x, z) => this.heightAt(home, x, z), styleOf(lat, lon)); home.pack = home.pack ? joined(home.pack, extra) : extra; (home.more ??= []).push(...news); (home.moreBridges ??= []).push(...bridges);
+      const extra = dress(news, bridges, (x, z) => this.heightAt(home, x, z), { ...styleOf(lat, lon), bare: true }); home.pack = home.pack ? joined(home.pack, extra) : extra; (home.more ??= []).push(...news); (home.moreBridges ??= []).push(...bridges);
     }
     (home.discs ??= [[0, 0, home.city]]).push([x, z, 4.4]); if (news.length) settle(); if (!d.st || Math.hypot(x, z) > 2.5) await this.pave(d, c.streets, 0, 0, 5);      // painting them anew stops the picture for a moment, so not while the old ones reach far enough
   }
@@ -422,16 +423,18 @@ export class World {
     // Looks follow the position, so a moved city is put together where it was first loaded and then moved
     const [a, b] = d.shift ?? [0, 0], { lat, lon } = (d.home ?? d).loc, move = a || b;
     const p = dress(move ? list.map(q => ({ ...q, x: q.x + a, z: q.z + b })) : list, move ? bridges.map(q => ({ ...q, line: q.line.map(p => [p[0] + a, p[1] + b]) })) : bridges, (x, z) => this.heightAt(d, x - a, z - b), styleOf(lat, lon), near && { ...near, x: near.x + a, z: near.z + b });
-    if (move) for (const q of [p.boxes, p.houses, p.ruins]) for (let i = 0; i < q.n; i++) { q.iPos[i * 2] -= a; q.iPos[i * 2 + 1] -= b; }
+    if (move) for (const q of [p.boxes, p.houses, p.ruins, p.works]) if (q) for (let i = 0; i < q.n; i++) { q.iPos[i * 2] -= a; q.iPos[i * 2 + 1] -= b; }
     if (!near) d.pack = p; return this.cityFrom(p);
   }
-  cityFrom({ boxes, houses, ruins }) {
-    return [[boxes, BOX], [houses, HOUSE], [ruins, WRECK]].map(([p, shape]) => {
-      const g = new T.InstancedBufferGeometry(), wreck = shape === WRECK, most = Math.min(p.n, wreck ? WRECKS[this.tier] : 1e9); if (wreck) g.userData.all = p;
+  /** Geometries for `this.solids`, in that order. */
+  cityFrom({ boxes, houses, ruins, works, cuts }) {
+    const mesh = new T.BufferGeometry(); mesh.userData.n = works?.n ?? 0; for (const [k, n] of [['position', 3], ['normal', 3], ['iPos', 2], ['iMisc', 4], ['aUv', 3], ['aTint', 1]]) mesh.setAttribute(k, new T.BufferAttribute(works?.[k] ?? new Float32Array(n), n)); if (works) mesh.setIndex(new T.BufferAttribute(works.index, 1));
+    return [...[[boxes, BOX], [houses, HOUSE], [ruins, WRECK]].map(([p, shape], list) => {
+      const g = new T.InstancedBufferGeometry(); g.userData.cuts = list < 2 ? cuts.filter((_, i) => i % 2 === list) : null; const wreck = shape === WRECK, most = Math.min(p.n, wreck ? WRECKS[this.tier] : 1e9); if (wreck) g.userData.all = p;
       g.setAttribute('position', new T.BufferAttribute(shape.pos, 3)); g.setAttribute('normal', new T.BufferAttribute(shape.nor, 3)); g.setIndex(shape.ix); if (shape.part) g.setAttribute('aPart', new T.BufferAttribute(shape.part, 3));
       for (const [k, n] of [['iPos', 2], ['iSize', 3], ['iMisc', 4], ['iAng', 1], ['iRuin', 1]]) g.setAttribute(k, new T.InstancedBufferAttribute(wreck ? p[k].slice(0, most * n) : p[k], n));
       g.userData.from = 0; g.userData.most = most; g.instanceCount = g.userData.n = p.n; return g;
-    });
+    }), mesh];
   }
   setCity(d) {
     if (!d.gpu && d.list?.length) d.gpu = this.cityGeometry(d.list, d.bridges, d);
@@ -439,7 +442,7 @@ export class World {
   }
   showCity(gpu) {
     this.hasCity = !!gpu; this.shadowDirty = true; if (!gpu) return;
-    [this.boxes, this.houses, this.ruins].forEach((m, i) => { m.geometry = m.shade.geometry = gpu[i]; });
+    this.solids.forEach((m, i) => { m.geometry = m.shade.geometry = gpu[i]; });
   }
 
   bindPlace(d) {
@@ -769,6 +772,7 @@ export class World {
     if (patch) o.near = { x, z, c: patch.color, h: heightTexture(await work('sea', { km: this.deepen(patch, lat, lon, X, Z, 16), n: patch.n, cell: 32 / patch.n, float: this.float })), water: patch.water ?? this.blank };
     if (city) await this.pave(o, city.streets, x, z, 3.2);
     if (city) { o.list = o.list.concat(city.buildings.filter(b => !known(b.x, b.z))); o.bridges = o.bridges.concat(city.bridges.filter(b => !known(...b.line[0]))); }
+    o.list = spared(o.list.map(b => sx || sz ? { ...b, x: b.x + sx, z: b.z + sz } : b), home.loc).map(b => sx || sz ? { ...b, x: b.x - sx, z: b.z - sz } : b);
     // Stand on a roof with a view if there is one, otherwise on open ground
     let best = null, top = 0; const style = styleOf(lat, lon), ux = -x / (km || 1), uz = -z / (km || 1), roofs = [], close = o.list.filter(b => Math.hypot(b.x - x, b.z - z) < 1.6);
     const hidden = b => { let up = 0; for (const c of close) { const ax = c.x - b.x, az = c.z - b.z, f = ax * ux + az * uz; if (f > 0.004 && f < 0.5 && Math.abs(ax * uz - az * ux) < Math.max(c.w, c.d) * 0.6 + f * 0.25) up = Math.max(up, (c.h - b.h) / f); } return up; };
@@ -946,7 +950,8 @@ export class World {
     const close = this.patch[0] > 0.02 && (o || cam.dist < 90);
     // Biggest buildings come first, so distant views can simply stop early
     const share = q.city * (o ? 1 : mix(1, 0.2, step(6, 40, cam.dist))) * (this.split ? 0.7 : 1);
-    for (const m of [this.boxes, this.houses]) { m.visible = m.shade.visible = this.hasCity && close && m.geometry.userData.n > 0; if (m.visible) m.geometry.instanceCount = Math.ceil(m.geometry.userData.n * share); }
+    for (const m of [this.boxes, this.houses]) { m.visible = m.shade.visible = this.hasCity && close && m.geometry.userData.n > 0; if (m.visible) m.geometry.instanceCount = m.geometry.userData.cuts[Math.min(SHARES, Math.ceil(share * SHARES - 1e-6))]; }
+    this.works.visible = this.works.shade.visible = this.hasCity && close && this.works.geometry.userData.n > 0;
     // Once the shock is on its way, the buildings that look largest from here leave detailed ruins
     const wrecks = this.boxes.visible && U.uShockR.value > 0 && U.uZone.value[2] > 0 && (o || cam.dist < 6) ? this.pickRuins(o && !o.rim ? 0 : this.fx?.cr ?? 0, WRECKS[this.tier] * (this.split ? 0.5 : 1)) : [0, 0], was = U.uRuins.value;
     if (was.x !== wrecks[0] || was.y !== wrecks[1]) { was.set(...wrecks); this.shadowDirty = true; } this.ruins.visible = this.ruins.shade.visible = wrecks[1] > wrecks[0];
