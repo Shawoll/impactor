@@ -1,11 +1,12 @@
 // Who lives where, for any point on Earth: a 0.05 degree population grid and a list of cities.
-import { loadBytes, loadText } from './assets.js';
+import { loadText } from './assets.js';
+import { work } from './work.js';
 import { R, RAD, distance, toLocal, compass } from './geo.js';
 import { LANG, TOWNS, t } from './i18n.js';
 
 const W = 7200, H = 3600, STEP = 0.05, COUNT = Float32Array.from({ length: 256 }, (_, v) => Math.expm1(v / 16));
 let grid = null, loading = null;
-export const loadPeople = () => loading ??= loadBytes('people.bin').then(b => { grid = b; }).catch(e => { loading = null; throw e; });
+export const loadPeople = () => loading ??= work('bytes', 'people.bin').then(b => { grid = b; }).catch(e => { loading = null; throw e; });
 export const density = (lat, lon) => grid ? COUNT[grid[Math.min(H - 1, Math.max(0, Math.floor((90 - lat) / STEP))) * W + ((Math.floor((lon + 180) / STEP) % W) + W) % W]] : 0;
 
 /** People living within each of the given distances (km) of a point. */

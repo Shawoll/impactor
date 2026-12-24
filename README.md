@@ -7,7 +7,7 @@ Drop an asteroid on Earth and watch what it does. Pick a listed place, search fo
 - **Compare:** two impacts side by side, at the same scale and the same moment.
 - **Try to stop it:** choose how much warning you get and send probes, a nuclear blast or a gravity tractor, or move people away. It may miss, come down somewhere else, or still hit.
 - **See its path:** the real orbit of each known object round the Sun, with dates.
-- **Days and years after:** the tsunami crossing the ocean, dust, cold and recovery, on one timeline.
+- **Days and years after:** how the land changes, from bare rubble to a lake, a bay or a dry hollow, forest and worn-down rims fifty thousand years on. Every drop leaves a different scar, and one button shows the land as it was. For large impacts there is also the whole Earth: the tsunami crossing the ocean, dust, cold and recovery.
 - **It really happened:** Chelyabinsk, Tunguska, Meteor Crater and Chicxulub, told step by step.
 - **Share:** copy a link, save a picture or record a video.
 - **English and Slovak:** follows the browser's language, with a switch at the top. `?lang=sk` or `?lang=en` forces one.
@@ -46,12 +46,15 @@ Push this folder to a repository, then choose **Settings > Pages > Deploy from a
 | --- | --- |
 | `js/physics.js` | Impact model: entry, airburst, crater, blast, heat, quake, waves, casualties |
 | `js/objects.js` | The real asteroids and comets: figures, descriptions and colours |
-| `js/shapes.js`, `js/shape-worker.js` | Sculpt each rock from its published proportions, off the main thread |
+| `js/loader.js` | The loading screen and its milestones |
+| `js/decode.js`, `js/work.js` | Unpack elevation, pictures, buildings and noise in a few background threads |
+| `js/shapes.js` | Sculpt each rock from its published proportions |
 | `js/scene.js` | Rendering, cameras, the timed impact sequence, the ground view and the split screen |
 | `js/live.js` | Turns live map tiles into patches the renderer can use |
 | `js/city-worker.js`, `js/mvt.js` | Fetch and unpack OpenStreetMap buildings and streets, and draw the street map, off the main thread |
-| `js/city.js` | Setbacks, roofs, gabled houses and bridges |
-| `js/traffic.js` | Cars that follow the real streets (decorative: their number and speed are invented) |
+| `js/city.js` | Setbacks, roofs, courtyards, gabled houses and bridges, by regional building style |
+| `js/traffic.js` | Cars on the real streets, moving and parked (decorative: their number and speed are invented) |
+| `js/land.js` | The land after an impact: the one-off shape of each scar, and what changes over fifty thousand years |
 | `js/people.js` | Population around any point, town search |
 | `js/sound.js`, `js/media.js` | Synthesised sound; pictures and video |
 | `js/stories.js` | The four historic impacts |
@@ -74,6 +77,8 @@ Push this folder to a repository, then choose **Settings > Pages > Deploy from a
 1. Add its coordinates to `LOCATIONS` in `tools/build_assets.py` (and to `CITIES` if it should get buildings).
 2. Run the tool's `imagery`, `water`, `buildings` and `population` stages. Usage is at the top of the file.
 3. Add a matching entry to `js/locations.js`.
+
+After a drop the link also ends in `/s` and a number, such as `/s1234`, which brings back the same scar.
 
 Links carry the whole scenario, for example `#tokyo/340/20/45/stone` (place, metres, km/s, degrees, material). Add an object or shape, as in `#tokyo/490/13/45/rubble/bennu` or `#tokyo/340/20/45/stone/long`. Add `/night` for a night impact, and use `at:48.858,2.294` as the place for any other point.
 

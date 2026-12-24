@@ -17,7 +17,14 @@ uniform float uComplex;
 uniform vec4 uWave;         // amplitude, front radius, wavelength, reference radius
 uniform vec2 uCav;          // water cavity radius, depth
 uniform vec2 uP0;           // centre of the 16 km patch, which can follow an observer
+uniform vec4 uSeed;         // this impact's place in the noise, turn and depth of the crater's corners
+uniform vec4 uForm;         // number of corners, oval, lopsidedness, secondary craters
+uniform vec4 uBreach;       // the low point of the rim: direction, strength, 1 if the sea comes in
+uniform vec4 uLand;         // the ages: erosion, green, scorch, ruins gone
+uniform vec4 uLake;         // surface height, how far out it reaches in crater radii, wetness of the climate, snow
+const vec2 DOWN = vec2(0.70275, -0.71144);   // where the rock was heading
 float gFlood;               // set by surfaceHeight: 0..1 where the sea has come ashore
+float gLake;                // and how deep the crater lake is here, km
 
 vec2 equi(vec3 g){ return vec2(atan(g.y, g.x) / (2.0 * PI) + 0.5, 0.5 - asin(clamp(g.z, -1.0, 1.0)) / PI); }
 vec3 geoDir(vec2 p){
@@ -42,27 +49,45 @@ float baseHeight(vec2 p){ return baseSample(p).r; }
 float craterX(vec2 p){
   float rc = uCr.x * uCr.w;
   if (rc < 1e-5) return 1e6;
-  float r = length(p);
-  vec2 d = p / max(r, 1e-6);
-  float w = textureLod(uN, d * 0.21 + 0.37, 0.0).r - 0.5 + 0.35 * (textureLod(uN, d * 0.83, 0.0).g - 0.5);
-  return r / (rc * (1.0 + 0.2 * w));
+  float r = length(p); if (r > rc * 16.0) return r / rc;
+  vec2 d = p / max(r, 1e-6); float along = dot(d, DOWN);
+  float w = textureLod(uN, d * 0.21 + 0.37 + uSeed.xy, 0.0).r - 0.5 + 0.35 * (textureLod(uN, d * 0.83 + uSeed.yx, 0.0).g - 0.5);
+  return r / (rc * (1.0 + 0.2 * w + uSeed.w * cos(uForm.x * (atan(d.y, d.x + 1e-9) - uSeed.z))) * (1.0 + uForm.y * (along * along - 0.4)));
 }
+/** The same for things that only care about being in or near the crater; most of a city is far away. */
+float craterNear(vec2 p){ float rc = uCr.x * uCr.w; return rc < 1e-5 ? 1e6 : dot(p, p) > rc * rc * 16.0 ? 4.0 : craterX(p); }
+vec4 hash4(vec2 p){ vec4 q = fract(p.xyxy * vec4(0.1031, 0.1030, 0.0973, 0.1099)); q += dot(q, q.wzxy + 33.33); return fract((q.xxyz + q.yzzw) * q.zywx); }
 
 float craterHeight(vec2 p, float h, float x){
-  if (x > 60.0) return h;
-  float d = uCr.y * uCr.w * (1.0 + 0.5 * (1.0 - uCr.w)), rim = uCr.z * uCr.w;
+  if (x > 9.0) return h;      // the blanket is centimetres thick out here
+  float old = uLand.x, d = uCr.y * uCr.w * (1.0 + 0.5 * (1.0 - uCr.w)) * (1.0 - 0.45 * old), rim = uCr.z * uCr.w * (1.0 - 0.7 * old);
+  vec2 dir = p / max(length(p), 1e-6), sd = uSeed.xy;
+  float notch = x < 2.0 ? uBreach.z * smoothstep(0.88, 0.99, dot(dir, uBreach.xy)) : 0.0;
+  rim *= mix(1.0, (0.62 + 0.76 * textureLod(uN, dir * 0.47 + sd, 0.0).g) * (1.0 - 0.85 * notch), smoothstep(0.55, 1.0, x));
+  // Rain cuts gullies through the rim and into the walls
+  float gully = old > 0.0 && x > 0.3 && x < 1.5 ? old * uCr.y * 0.17 * (textureLod(uN, dir * 0.95 + sd.yx + 0.05 * textureLod(uN, p / uCr.x * 0.8, 0.0).rb, 0.0).g * 0.75 + textureLod(uN, p / uCr.x * 1.3 + sd, 0.0).g * 0.25 - 0.6) * smoothstep(0.35, 0.8, x) * smoothstep(1.35, 0.95, x) : 0.0;
   if (x < 1.0) {
     float simple = -d * (1.0 - x * x);
     float wall = smoothstep(0.58, 1.0, x);
-    float st = wall * 4.0 + 1.3 * (textureLod(uN, p / uCr.x * 0.23, 0.0).g - 0.5), fr = fract(st);   // slump terraces
-    wall += 0.55 * (smoothstep(0.25, 0.75, fr) - fr) / 4.0 * smoothstep(0.02, 0.2, wall) * smoothstep(0.99, 0.85, wall);
-    float peak = 0.42 * exp(-x * x / 0.018) + 0.22 * exp(-pow((x - 0.42) / 0.07, 2.0)) * smoothstep(20.0, 60.0, uCr.x);
-    float cplx = -d * (1.0 - wall) + d * peak * (0.6 + 0.9 * textureLod(uN, p / uCr.x * 0.9, 0.0).g);
+    float st = wall * 4.0 + 1.3 * (textureLod(uN, p / uCr.x * 0.23 + sd, 0.0).g - 0.5), fr = fract(st);   // slump terraces
+    wall += (0.55 - 0.4 * old) * (smoothstep(0.25, 0.75, fr) - fr) / 4.0 * smoothstep(0.02, 0.2, wall) * smoothstep(0.99, 0.85, wall);
+    vec2 pc = p / uCr.x - (sd - 0.5) * 0.16; float peak = (0.42 - 0.12 * old) * exp(-dot(pc, pc) / 0.018) + 0.22 * exp(-pow((x - 0.42) / 0.07, 2.0)) * smoothstep(20.0, 60.0, uCr.x);
+    float cplx = -d * (1.0 - wall) + d * peak * (0.6 + 0.9 * textureLod(uN, p / uCr.x * 0.9 + sd, 0.0).g);
     float ground = mix(uBase, h, smoothstep(0.5, 1.0, x));
-    return ground + rim + mix(simple, cplx, uComplex);
+    float z = ground + rim + gully + mix(simple, cplx, uComplex);
+    return uBreach.w > 0.0 ? mix(z, min(z, uLake.x - 0.004), smoothstep(0.1, 0.4, notch) * smoothstep(0.6, 0.85, x)) : z;
   }
-  float lump = 0.6 + 0.8 * textureLod(uN, p / uCr.x * 0.35, 0.0).g;
-  return h + rim * pow(x, -3.0) * mix(1.0, lump, smoothstep(1.0, 1.4, x));
+  float lump = 0.6 + 0.8 * textureLod(uN, p / uCr.x * 0.35 + sd, 0.0).g;
+  float z = h + rim * pow(x, -3.0) * mix(1.0, lump, smoothstep(1.0, 1.4, x)) + gully;
+  if (uBreach.w > 0.0 && x < 2.0) z = mix(z, min(z, uLake.x - 0.004), smoothstep(0.1, 0.4, notch) * smoothstep(2.0, 1.5, x));
+  if (x > 1.6 && x < 8.0) {      // boulders thrown out dig their own small craters, in clusters
+    float s = uCr.x * 0.17; vec2 q = p / s + sd * 37.0; vec4 k = hash4(floor(q)); float a = 0.09 + 0.23 * k.z * k.z;
+    if (k.w < uForm.w * smoothstep(0.35, 0.7, textureLod(uN, dir * 0.9 + sd.yx, 0.0).b) * smoothstep(8.0, 3.0, x) * smoothstep(1.6, 2.0, x)) {
+      float y = length(fract(q) - 0.5 - (k.xy - 0.5) * (1.0 - 2.8 * a)) / a, e = max(0.0, 1.0 - (y - 1.0) / 0.4);
+      z += s * a * 0.34 * uCr.w * (1.0 - 0.85 * old) * (y < 1.0 ? y * y * 1.25 - 1.0 : 0.25 * e * e);
+    }
+  }
+  return z;
 }
 
 float seaSurface(float r){
@@ -93,6 +118,8 @@ float surfaceHeight(vec2 p, out float water, out float x){
     float a = uWave.x * min(1.0, uWave.w / max(rr, 0.01)), level = a * (1.0 - hs.g / pow(a * 100.0, 1.33)) * smoothstep(0.0, uWave.z * 0.6, uWave.y - rr);
     if (level > h && level > 0.0005) { gFlood = 1.0; water = 1.0; sea = level; }
   }
+  gLake = 0.0;
+  if (x < uLake.y && uCr.w > 0.0 && uLake.x > dug) { gLake = uLake.x - dug; water = 1.0; sea = uLake.x * uExag; }
   return mix(max(dug, x < 1.6 ? -1e3 : 0.0) * uExag, sea, water);
 }
 float surfaceHeight(vec2 p){ float a, b; return surfaceHeight(p, a, b); }
@@ -186,14 +213,14 @@ void main(){
   vec3 g = uGeo * up;
   vec2 uv = equi(g);
 
-  float water, x; float h = surfaceHeight(p, water, x), flood = gFlood;
+  float water, x; float h = surfaceHeight(p, water, x), flood = gFlood, lake = gLake;
   float eps = max(0.05, r * 0.028);
   if (x < 4.0) eps = min(eps, max(uCr.x * uCr.w * 0.012, uPix * 0.7));
   if (uWave.x > 0.0) eps = min(eps, uWave.z * 0.08);
   float ta = eps / max(R * sin(th), eps);
   vec2 pr = d * (r + eps), pt = vec2(d.x * cos(ta) - d.y * sin(ta), d.x * sin(ta) + d.y * cos(ta)) * r;
   float hr = (surfaceHeight(pr) - h) / eps, ht = (surfaceHeight(pt) - h) / eps;
-  if (water > 0.5) { hr *= 2.5; ht *= 2.5; }
+  if (lake > 0.0) hr = ht = 0.0; else if (water > 0.5) { hr *= 2.5; ht *= 2.5; }
 
   // Imagery, coarsest first
   vec2 pn = p - uP0; float w0 = patchW(pn, 16.0) * uPatch.x, w1 = patchW(p, 160.0) * uPatch.y, w2 = patchW(p, 1600.0) * uPatch.z;
@@ -214,10 +241,11 @@ void main(){
   alb *= mix(1.0, 0.7 + 0.6 * grain, smoothstep(40.0, 4.0, uCamDist) * (1.0 - max(water, inlandWater)));
   float urban = smoothstep(0.03, 0.16, lum) * (1.0 - smoothstep(0.02, 0.12, abs(alb.g - alb.r) / (lum + 0.02) - 0.1));
 
-  float depth = water > 0.0 ? max(0.0, -baseHeight(p)) : 0.0;
+  float depth = lake > 0.0 ? lake : water > 0.0 ? max(0.0, -baseHeight(p)) : 0.0;
   vec3 sea = mix(vec3(0.014, 0.048, 0.068), vec3(0.0035, 0.014, 0.034), 1.0 - exp(-depth * 3.0));
   sea = mix(vec3(0.026, 0.07, 0.076), sea, 1.0 - exp(-depth * 60.0));
-  alb = mix(alb, mix(sea, alb, 0.12), water * (1.0 - flood));
+  if (lake > 0.0 && uBreach.w < 0.5) sea = mix(sea, mix(vec3(0.05, 0.125, 0.11), vec3(0.012, 0.055, 0.066), 1.0 - exp(-depth * 25.0)), 0.75);   // rock flour turns young lakes turquoise
+  alb = mix(alb, mix(sea, alb, lake > 0.0 ? 0.0 : 0.12), water * (1.0 - flood));
   if (flood > 0.0) alb = mix(vec3(0.13, 0.105, 0.075), alb, 0.18) * (0.8 + 0.4 * grain);
   float wet = max(water, inlandWater), land = 1.0 - wet;
 
@@ -226,22 +254,30 @@ void main(){
   if (uStC.w > 0.0 && uCamDist < 90.0) {
     vec2 q = (p - uStC.xy) / (2.0 * uStC.z); float e = max(abs(q.x), abs(q.y));
     if (e < 0.5) { st = textureGrad(uSt, 0.5 + q, gx / (2.0 * uStC.z), gy / (2.0 * uStC.z)).rgb; stN = uStC.w * smoothstep(0.5, 0.42, e) * smoothstep(90.0, 45.0, uCamDist); stK = stN * land; }
+    float near = stK * smoothstep(5.0, 1.2, uCamDist);
+    if (near > 0.0) {       // up close the satellite picture is only a blur of roof colours: keep its light, lay yards, gravel and lawns instead
+      float l = dot(alb, vec3(0.3, 0.6, 0.1)), lush = smoothstep(-0.01, 0.12, (alb.g - max(alb.r, alb.b)) / (l + 0.02)), yard = texture(uN, p * 8.7 + 0.31).g * 0.6 + texture(uN, p * 27.0).b * 0.4, fleck = 0.75 + 0.5 * texture(uN, p * 190.0).b;
+      vec3 stone = mix(vec3(0.17, 0.158, 0.14), vec3(0.235, 0.215, 0.185), smoothstep(0.35, 0.65, yard)), lawn = mix(vec3(0.052, 0.078, 0.026), vec3(0.09, 0.1, 0.045), yard);
+      alb = mix(alb, mix(stone, lawn, max(lush, smoothstep(0.5, 0.72, yard) * 0.75)) * fleck * mix(0.8, 1.25, smoothstep(0.05, 0.35, l)), near * 0.86);
+    }
     road = smoothstep(0.42, 0.78, st.r) * stK; float pave = smoothstep(0.06, 0.34, st.r) * stK;
     alb = mix(alb, vec3(0.042, 0.068, 0.022) * (0.55 + 0.9 * grain), smoothstep(0.1, 0.9, st.g) * stK * 0.55);
     alb = mix(alb, vec3(0.2, 0.19, 0.175) * (0.8 + 0.4 * grain), pave * 0.6);
     alb = mix(alb, mix(vec3(0.062, 0.063, 0.067), vec3(0.085, 0.085, 0.088), st.b) * (0.75 + 0.5 * grain), road * 0.88);
   }
 
+  vec3 alb0 = alb; float grow = 0.0, hurt = 0.0;
   // What the impact has done here so far
   float zs = 1.0 / max(max(uZone[2], uTrees), 0.5);
   float nz = 0.5, tex = 0.5, flat_ = 0.0, ruin = 0.0, burn = 0.0, passed = 0.0;
   if (uShockR > 0.0 || uFire > 0.0) {
+  float fire = max(uFire, uLand.z);
   nz = texture(uN, p * zs * 0.8).r * 0.7 + texture(uN, p * zs * 3.7).g * 0.3;
   float rag = 0.72 + 0.56 * nz;
   passed = smoothstep(uShockR * 1.005, uShockR * 0.95, r) * step(0.001, uShockR);
   flat_ = passed * (1.0 - smoothstep(0.7, 1.15, r * rag / max(uZone[1], 1e-4)));
   ruin = passed * (1.0 - smoothstep(0.5, 1.15, r * rag / max(uZone[2], 1e-4)));
-  burn = uIgnite > 0.0 ? uFire * (1.0 - smoothstep(0.55, 1.1, r * rag / uIgnite)) : 0.0;
+  burn = uIgnite > 0.0 ? fire * (1.0 - smoothstep(0.55, 1.1, r * rag / uIgnite)) : 0.0;
   tex = texture(uN, p * zs * 14.0).b;
   lum = dot(alb, vec3(0.3, 0.6, 0.1));
   float green = smoothstep(0.0, 0.25, (alb.g - alb.r) / (lum + 0.01));
@@ -254,13 +290,20 @@ void main(){
   alb = mix(alb, vec3(0.17, 0.14, 0.095) * (0.3 + 1.3 * comb), fallen * (0.15 + 0.6 * green) * smoothstep(900.0, 200.0, uTrees) * (1.0 - max(flat_, burn)));
   }
 
+  // Green comes back in patches, from the outside in
+  if (uLand.y > 0.0) {
+    float patchy = texture(uN, p * zs * 2.3 + uSeed.xy).g * 0.65 + texture(uN, p * zs * 17.0).b * 0.35;
+    grow = smoothstep(0.0, 0.3, uLand.y * 1.55 - patchy * 0.9 - 0.3 * (1.0 - smoothstep(0.3, 5.0, x)));
+  }
   // Crater and ejecta blanket
   float cw = 0.0, buried = 0.0;
   if (uCr.w > 0.0 && x < 14.0 && uCr.x > 0.0) {
     vec2 q = p / uCr.x;
     float a = atan(d.y, d.x);
-    float ray = texture(uN, vec2(a * 1.27, 0.31 + 0.02 * x)).g * 0.6 + texture(uN, vec2(a * 3.5, 0.7 + 0.03 * x)).b * 0.55;
-    float blanket = uEjecta * smoothstep(0.92, 1.05, x) * (1.0 - smoothstep(1.7, 2.6 + 9.0 * pow(ray, 3.0) * 2.4, x));
+    float along = dot(d, DOWN), ray = texture(uN, vec2(a * 1.27324, uSeed.x + 0.02 * x)).g * 0.6 + texture(uN, vec2(a * 3.5014, uSeed.y + 0.03 * x)).b * 0.55;
+    ray *= mix(1.0, 0.75 + 0.55 * along, uForm.z);
+    float blanket = uEjecta * smoothstep(0.92, 1.05, x) * (1.0 - smoothstep(1.7, 2.6 + 9.0 * pow(max(ray, 0.0), 3.0) * 2.4, x));
+    blanket *= 1.0 - smoothstep(1.02, 1.5, x) * uForm.z * max(smoothstep(-0.55, -0.92, along), 1.6 * max(0.0, uForm.z - 0.7) * smoothstep(0.8, 0.96, along));   // shallow impacts leave a gap behind them, very shallow ones a butterfly
     float rock = texture(uN, q * 1.7).g * 0.5 + texture(uN, q * 6.3).b * 0.5;
     vec3 rockC = mix(vec3(0.1, 0.08, 0.066), vec3(0.3, 0.25, 0.2), rock);
     buried = blanket;
@@ -268,11 +311,27 @@ void main(){
     cw = (1.0 - smoothstep(0.96, 1.03, x)) * (1.0 - water);
     vec3 strata = mix(rockC, rockC * vec3(1.25, 0.98, 0.78), 0.5 + 0.5 * sin(h / max(uCr.y, 1e-4) * 38.0 + rock * 5.0));
     alb = mix(alb, mix(rockC * 0.62, strata * 0.85, smoothstep(0.5, 0.85, x)), cw);
-    float rough = (cw + blanket) * 0.5;
+    if (uLand.x > 0.0 && uLake.z < 0.35) alb = mix(alb, vec3(0.33, 0.285, 0.22) * (0.75 + 0.5 * rock), 0.8 * cw * smoothstep(0.02, 0.2, uLand.x + uLand.w * 0.2) * smoothstep(0.62, 0.35, x + 0.25 * rock) * (1.0 - uLake.z * 2.8));   // dust and salt on a dry floor
+    // Ground torn open in rings and spokes around the rim, until it fills in
+    if (x > 1.0 && x < 2.4 && uLand.x < 0.5 && uPix < uCr.x * 0.02) {
+      float wob = texture(uN, q * 0.6 + uSeed.xy).g, ring = abs(fract(x * 5.0 + wob * 2.4) - 0.5), spoke = abs(fract(a * 3.8197 + wob * 1.6) - 0.5), w = 0.012 + fwidth(x) * 2.5;
+      float crack = max(smoothstep(w + 0.02, w * 0.4, ring) * smoothstep(0.42, 0.56, texture(uN, q * 0.9 + uSeed.yx).g), smoothstep(w + 0.03, w * 0.5, spoke) * smoothstep(0.5, 0.62, texture(uN, q * 1.3).b));
+      alb *= 1.0 - 0.62 * crack * uEjecta * smoothstep(1.0, 1.06, x) * smoothstep(2.4, 1.3, x) * (1.0 - 2.0 * uLand.x) * (1.0 - water) * (1.0 - grow);
+    }
+    grow *= 1.0 - 0.75 * cw * smoothstep(0.55, 0.85, x) * (1.0 - 0.6 * uLand.x); hurt = max(blanket, cw);
+    float rough = (cw + blanket) * 0.5 * (1.0 - 0.7 * grow);
     float b = uCr.x * 0.02;
     hr += rough * (texture(uN, q * 2.9 + d * 0.012).g - texture(uN, q * 2.9).g) * 7.0;
     ht += rough * (texture(uN, q * 2.9 + vec2(-d.y, d.x) * 0.012).g - texture(uN, q * 2.9).g) * 7.0;
   }
+
+  if (grow > 0.0) {
+    float ls = 1.0 / max(uCr.x, 1.0), wood = smoothstep(0.42, 0.6, texture(uN, p * ls * 0.55 + uSeed.yx).g * 0.6 + texture(uN, p * ls * 3.1).g * 0.4), leaf = texture(uN, p * ls * 13.0).b * 0.5 + texture(uN, p * ls * 41.0).b * 0.5;
+    vec3 moist = mix(mix(vec3(0.125, 0.135, 0.05), vec3(0.09, 0.115, 0.04), leaf), vec3(0.022, 0.044, 0.016) * (0.55 + 0.9 * leaf), wood);   // meadows between the woods
+    vec3 arid = mix(vec3(0.3, 0.235, 0.15), vec3(0.15, 0.145, 0.08), wood * smoothstep(0.45, 0.65, leaf)), wild = mix(arid, moist, uLake.z) * (0.6 + 0.8 * grain);
+    alb = mix(alb, mix(alb0, wild, clamp(flat_ + ruin + hurt, 0.0, 1.0)), grow * (1.0 - water));
+  }
+  if (uLake.w > 0.0) alb = mix(alb, vec3(0.78, 0.82, 0.87), uLake.w * hurt * smoothstep(0.75, 0.35, x * 0.35 + 0.3 * grain));
 
   // Ripples
   if (uCamDist < 9000.0) {
@@ -410,9 +469,10 @@ vec3 building(out float broken, out float rnd, out vec3 nrm, out vec2 wall){
   float some = (1.0 - smoothstep(0.3, 1.0, (r - uZone[1]) / max(uZone[2] - uZone[1], 1e-4))) * step(rnd, 0.75);
   float tall = smoothstep(0.03, 0.15, iMisc.z);
   broken = k * max(severe, some * 0.8);
-  float keep = step(1.12, craterX(iPos)) * uCityOn;
+  float keep = step(1.12, craterNear(iPos)) * uCityOn * (1.0 - step(rnd * 0.9 + 0.05, broken * uLand.w));   // in time the ruins go, one by one
   float fall = mix(1.0, mix(0.05, 0.16, rnd) + 0.1 * tall, broken);
-  vec3 q = vec3(position.x * iSize.x, (iMisc.y + position.y * iSize.y) * fall, position.z * iSize.z) * vec3(1.0 + broken * 0.35, 1.0, 1.0 + broken * 0.35);
+  float py = iMisc.w > 2.5 ? max(0.0, position.y - 0.6) * 2.5 : position.y;       // a roof on its own is a house without walls
+  vec3 q = vec3(position.x * iSize.x, (iMisc.y + py * iSize.y) * fall, position.z * iSize.z) * vec3(1.0 + broken * 0.35, 1.0, 1.0 + broken * 0.35);
   float c = cos(iAng), s = sin(iAng);
   wall = vec2(abs(normal.x) > 0.5 ? position.z * iSize.z : position.x * iSize.x, iMisc.y + position.y * iSize.y);
   vec2 xz = vec2(q.x * c - q.z * s, q.x * s + q.z * c);
@@ -424,9 +484,9 @@ vec3 building(out float broken, out float rnd, out vec3 nrm, out vec2 wall){
 }`;
 export const buildingVert = SURFACE + BUILDING_BODY + /* glsl */`
 uniform mat4 projectionMatrix, viewMatrix;
-out vec3 vW, vN; out vec2 vWall; out float vBroken, vRnd; flat out vec2 vC; flat out float vH, vKind;
+out vec3 vW, vN; out vec2 vWall, vRoof; out float vBroken, vRnd; flat out vec2 vC, vHalf; flat out float vH, vKind;
 void main(){
-  vec3 n; vW = building(vBroken, vRnd, n, vWall); vN = n; vC = iPos; vH = iMisc.z; vKind = iMisc.w;
+  vec3 n; vW = building(vBroken, vRnd, n, vWall); vN = n; vC = iPos; vH = iMisc.z; vKind = iMisc.w; vRoof = position.xz * iSize.xz; vHalf = iSize.xz * 0.5;
   gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
 }`;
 export const buildingShadowVert = SURFACE + BUILDING_BODY + /* glsl */`
@@ -436,40 +496,63 @@ export const emptyFrag = `precision highp float; out vec4 c; void main(){ c = ve
 export const buildingFrag = /* glsl */`
 precision highp float;` + CONST + LIGHTING + /* glsl */`
 uniform sampler2D uC0, uN; uniform vec2 uP0; uniform vec3 cameraPosition; uniform float uMesh;
-in vec3 vW, vN; in vec2 vWall; in float vBroken, vRnd; flat in vec2 vC; flat in float vH, vKind;
+uniform vec2 uTown; uniform vec4 uLand;
+in vec3 vW, vN; in vec2 vWall, vRoof; in float vBroken, vRnd; flat in vec2 vC, vHalf; flat in float vH, vKind;
 out vec4 outColor;
 void main(){
   vec3 n = normalize(vN), v = normalize(cameraPosition - vW);
   vec3 img = textureLod(uC0, 0.5 + (vC - uP0) / 32.0, 1.0).rgb * 1.9;
   float l = dot(img, vec3(0.3, 0.6, 0.1));
   vec3 roof = mix(vec3(l), img, 0.7) * (0.8 + 0.5 * vRnd) + 0.015;
-  bool house = vKind > 0.5 && vKind < 1.5, bridge = vKind > 1.5;
+  bool tiled = vKind > 2.5, house = tiled || (vKind > 0.5 && vKind < 1.5), bridge = vKind > 1.5 && !tiled;
   if (house) roof = mix(mix(vec3(0.27, 0.12, 0.075), vec3(0.16, 0.13, 0.12), step(0.45, fract(vRnd * 5.1))), roof, 0.35);
+  if (tiled) roof = mix(mix(vec3(0.3, 0.115, 0.06), vec3(0.23, 0.12, 0.08), fract(vRnd * 3.3)), vec3(0.11, 0.1, 0.1), step(0.82, fract(vRnd * 5.1)) ) * (0.8 + 0.4 * vRnd);
   float glass = step(0.62, vRnd) * smoothstep(0.05, 0.12, vH);
   vec3 wallC = mix(mix(vec3(0.32, 0.27, 0.22), vec3(0.42, 0.39, 0.35), fract(vRnd * 7.3)), vec3(0.24, 0.13, 0.09), step(0.8, fract(vRnd * 13.7)) * (1.0 - glass));
+  float hue = fract(vRnd * 17.7), pk = step(fract(vRnd * 29.3), uTown.x) * smoothstep(0.05, 0.03, vH);
+  wallC = mix(wallC, (hue < 0.24 ? vec3(0.56, 0.47, 0.32) : hue < 0.42 ? vec3(0.5, 0.36, 0.2) : hue < 0.56 ? vec3(0.52, 0.36, 0.29) : hue < 0.7 ? vec3(0.4, 0.43, 0.37) : hue < 0.9 ? vec3(0.56, 0.53, 0.47) : vec3(0.36, 0.41, 0.46)) * 0.95, pk);      // painted plaster
+  wallC = mix(wallC, mix(vec3(0.43, 0.33, 0.215), vec3(0.34, 0.225, 0.15), hue), uTown.y * (1.0 - glass));
   wallC = mix(wallC, vec3(0.09, 0.12, 0.15), glass);
   float r = length(vC), blown = smoothstep(r - 0.02, r + 0.06, uShockR) * step(0.001, uShockR) * (1.0 - smoothstep(uZone[4] * 0.45, uZone[4] * 0.95, r));
   bool shop = !house && !bridge && vWall.y < 0.0042 && vH > 0.009;
   float style = fract(vRnd * 41.3), bay = shop ? 0.0055 : glass > 0.5 ? 0.0016 : mix(0.0026, 0.0041, fract(vRnd * 3.7));
   vec2 cell = vec2(vWall.x / bay, shop ? vWall.y / 0.0042 : vWall.y / 0.0034), fw = fwidth(cell), f = abs(fract(cell) - 0.5);
-  vec2 open = shop ? vec2(0.43, 0.36) : glass > 0.5 ? vec2(0.46, 0.42) : style < 0.3 ? vec2(0.5, 0.25) : vec2(mix(0.2, 0.32, fract(vRnd * 9.1)), 0.29);
+  vec2 open = shop ? vec2(0.43, 0.36) : glass > 0.5 ? vec2(0.46, 0.42) : style < 0.22 && pk < 0.5 ? vec2(0.5, 0.25) : vec2(mix(0.2, 0.32, fract(vRnd * 9.1)), 0.29);
   float win = (1.0 - smoothstep(open.x, open.x + fw.x, f.x)) * (1.0 - smoothstep(open.y, open.y + fw.y, f.y));
   float far = smoothstep(0.25, 0.7, max(fw.x, fw.y)), share = 4.0 * open.x * open.y, pane = fract(sin(dot(floor(cell), vec2(12.99, 78.23)) + vRnd * 311.0) * 43758.5);
   float frame = (1.0 - smoothstep(open.x + 0.05, open.x + 0.05 + fw.x, f.x)) * (1.0 - smoothstep(open.y + 0.05, open.y + 0.05 + fw.y, f.y)) - win;
   win = mix(win, share, far); frame *= 1.0 - far;
+  float fine = 1.0 - far, facade = (1.0 - glass) * fine;
+  // Balconies on some, a stone base, a band under the roof, and a shadow where the glass sits back in the wall
+  float balcony = !house && !bridge && !shop && vH > 0.012 && vH < 0.07 && style > 0.55 && style < 0.8 && fract(floor(cell.x) * 0.5) > 0.25 ? step(f.x, 0.44) : 0.0, sill = fract(cell.y);
+  float reveal = win * smoothstep(0.5 + open.y - 0.09, 0.5 + open.y - 0.02, sill) * facade;
+  float band = !house && !bridge ? smoothstep(vH - 0.0011, vH - 0.0009, vWall.y) * step(vWall.y, vH + 0.0001) : 0.0, under = !house && !bridge ? smoothstep(vH - 0.0022, vH - 0.0011, vWall.y) * (1.0 - band) : 0.0, base = !house && !bridge ? step(vWall.y, 0.0009) : 0.0;
   float top = step(house ? 0.3 : 0.5, n.y);
   if (house) wallC = mix(vec3(0.5, 0.45, 0.38), vec3(0.4, 0.33, 0.26), fract(vRnd * 7.3));
-  if (bridge) { win = 0.0; frame = 0.0; top = 0.0; glass = 0.0; wallC = mix(vec3(0.3, 0.3, 0.3), vec3(0.26, 0.2, 0.15), step(0.6, vRnd)); }
+  if (tiled) { win = frame = 0.0; } if (bridge) { band = under = base = balcony = reveal = 0.0; win = 0.0; frame = 0.0; top = 0.0; glass = 0.0; wallC = mix(vec3(0.3, 0.3, 0.3), vec3(0.26, 0.2, 0.15), step(0.6, vRnd)); }
   // Weathering, a darker line at every floor, blinds behind some panes, gravel on flat roofs
   float dirt = texture(uN, vWall * vec2(9.0, 2.2) + vRnd).g * 0.6 + texture(uN, vWall * 31.0).b * 0.4;
   wallC *= (0.72 + 0.56 * dirt) * (1.0 - 0.22 * smoothstep(0.42, 0.5, f.y) * (1.0 - far) * step(glass, 0.5)); wallC = mix(wallC, wallC * 1.45 + 0.02, frame * 0.6);
-  roof *= house ? 0.82 + 0.36 * step(0.5, fract(vWall.y * 900.0)) * (1.0 - smoothstep(0.3, 1.0, fwidth(vWall.y * 900.0))) : 0.5 + 0.5 * texture(uN, vW.xz * 19.0).g + 0.5 * texture(uN, vW.xz * 150.0).b; roof = min(roof, vec3(0.36, 0.35, 0.34));
-  vec3 paneC = mix(vec3(0.022, 0.03, 0.038), vec3(0.3, 0.28, 0.24), step(0.78, pane) * 0.55 * (1.0 - far) * step(glass, 0.5)); paneC = mix(paneC, vec3(0.008), blown);
+  wallC *= 1.0 + (0.22 * band - 0.3 * under - 0.35 * base) * facade; win *= 1.0 - max(band, base) * fine;
+  if (balcony > 0.0) { float slab = smoothstep(0.02, 0.05, sill) * smoothstep(0.36, 0.33, sill), rail = 0.55 + 0.45 * step(0.35, fract(cell.x * 12.0)); win *= 1.0 - slab * rail * fine; wallC = mix(wallC, wallC * 1.18 + 0.015, slab * fine); wallC *= 1.0 - 0.45 * smoothstep(0.93, 1.0, sill) * fine; }
+  if (!house && !bridge && top > 0.5) {      // a parapet, its shadow, and the machinery every flat roof collects
+    float e = min(vHalf.x - abs(vRoof.x), vHalf.y - abs(vRoof.y)), px = fwidth(vRoof.x) + fwidth(vRoof.y), near = smoothstep(0.0016, 0.0005, px), kind = fract(vRnd * 23.1);
+    roof = mix(roof, (kind < 0.35 ? vec3(0.15, 0.148, 0.145) : kind < 0.75 ? vec3(0.27, 0.262, 0.245) : vec3(0.42, 0.42, 0.41)), 0.55);
+    roof *= 1.0 + near * (0.35 * smoothstep(0.0006, 0.00045, e) - 0.38 * smoothstep(0.0005, 0.0006, e) * smoothstep(0.0022, 0.0006, e));
+    vec2 q = vRoof / 0.0065 + vRnd * 7.0, id = floor(q), o = fract(q) - 0.5; float k = fract(sin(dot(id, vec2(12.99, 78.23)) + vRnd * 57.0) * 43758.5);
+    if (k < 0.26 && e > 0.0042) {
+      vec2 hs = vec2(0.12 + 0.2 * fract(k * 37.0), 0.1 + 0.16 * fract(k * 71.0)), a = abs(o) - hs, b = abs(o - vec2(0.09, 0.06)) - hs; float w = px / 0.0065;
+      roof *= 1.0 - 0.5 * near * smoothstep(w, -w, max(b.x, b.y)); roof = mix(roof, vec3(0.25, 0.255, 0.26) * (0.6 + 0.7 * fract(k * 91.0)) * (0.8 + 0.4 * step(0.5, fract(o.x * 14.0))), near * smoothstep(w, -w, max(a.x, a.y)));
+    }
+  }
+  roof *= house ? (0.8 + 0.4 * texture(uN, vRoof * 90.0 + vRnd).g) * (0.86 + 0.28 * mix(0.5, smoothstep(0.2, 0.6, abs(fract(vRoof.x * 2600.0) - 0.5) * 2.0), 1.0 - smoothstep(0.25, 0.8, fwidth(vRoof.x * 2600.0)))) : 0.5 + 0.5 * texture(uN, vW.xz * 19.0).g + 0.5 * texture(uN, vW.xz * 150.0).b; roof = min(roof, vec3(0.36, 0.35, 0.34));
+  vec3 paneC = mix(vec3(0.022, 0.03, 0.038), vec3(0.3, 0.28, 0.24), step(0.78, pane) * 0.55 * (1.0 - far) * step(glass, 0.5)); paneC = mix(paneC, vec3(0.008), blown) * (1.0 - 0.7 * reveal);
   vec3 alb = mix(mix(wallC, paneC, win * 0.9), roof, top);
   float ndl = max(dot(n, uSun), 0.0), sh = ndl > 0.0 ? mix(1.0, sunShadow(vW + n * (0.004 + 0.007 * (1.0 - ndl)), 0.0003 + 0.0007 * (1.0 - ndl)), smoothstep(0.0, 0.06, ndl)) : 1.0;
   float ao = mix(0.45 + 0.55 * smoothstep(0.0, 0.06, vWall.y), 1.0, top);
   vec3 dead = vec3(0.1, 0.085, 0.072) * (0.6 + 0.8 * texture(uN, vW.xz * 23.0).g);
   alb = mix(alb, dead * (1.0 - 0.8 * win * (1.0 - top) * (1.0 - far)), clamp(vBroken * 1.2, 0.0, 0.93));
+  if (uLand.y > 0.0) alb = mix(alb, vec3(0.045, 0.068, 0.024) * (0.6 + 0.8 * dirt), vBroken * smoothstep(0.1, 0.7, uLand.y) * (0.45 + 0.5 * top));   // moss and creepers
   vec3 sun = sunTint(uSun.y) * 3.1 * sh * (1.0 - 0.75 * uDust);
   float day = smoothstep(-0.14, 0.35, uSun.y);
   vec3 sky = vec3(0.24, 0.36, 0.56) * (0.65 + 0.35 * n.y) * ao * (1.0 - 0.6 * uDust) * day;
@@ -590,25 +673,31 @@ void main(){ float f = 1.0 - abs(dot(normalize(vN), normalize(cameraPosition - v
 
 /** A few thousand trees where the satellite sees green; the blast lays them down pointing outwards. */
 const TREE_BODY = /* glsl */`
-uniform sampler2D uC0, uSt; uniform vec4 uStC; uniform vec3 uTreeC; uniform float uShockR, uTrees, uIgnite, uFire, uCityOn;
+uniform sampler2D uC0, uSt; uniform vec4 uStC; uniform vec3 uTreeC; uniform float uShockR, uTrees, uIgnite, uFire, uCityOn, uZone[5];
 in vec3 position; in vec3 normal; in float aPart; in vec4 iT;
 vec3 tree(out vec3 nrm, out vec3 tint){
   float a = iT.y * 6.2831853; vec2 p = uTreeC.xy + uTreeC.z * pow(iT.x, 0.62) * vec2(cos(a), sin(a)), q = p - uP0;
   vec3 c = textureLod(uC0, 0.5 + q / 32.0, 0.0).rgb; float l = dot(c, vec3(0.3, 0.6, 0.1));
   float green = smoothstep(0.02, 0.14, (c.g - max(c.r, c.b * 0.9)) / (l + 0.004)) * smoothstep(0.16, 0.08, l);
   vec2 sq = (p - uStC.xy) / (2.0 * uStC.z);
-  if (uStC.w > 0.5 && max(abs(sq.x), abs(sq.y)) < 0.48) { vec3 s = textureLod(uSt, 0.5 + sq, 0.0).rgb; green = max(green, s.g * 0.9) * step(s.r, 0.12); }
-  float r = length(p), keep = step(0.35 + 0.3 * iT.w, green) * step(textureLod(uWater, 0.5 + q / 32.0, 0.0).r, 0.3) * uCityOn * uPatch.x * step(1.3, craterX(p));
+  if (uStC.w > 0.5 && max(abs(sq.x), abs(sq.y)) < 0.48) { vec3 s = textureLod(uSt, 0.5 + sq, 0.0).rgb; green = max(max(green, s.g * 0.9) * step(s.r, 0.12), step(0.1, s.r) * step(s.r, 0.34) * step(iT.w, 0.45)); if (s.r < 0.05 && iT.w < 0.5) green = max(green, smoothstep(0.52, 0.6, textureLod(uN, p * 8.7 + 0.31, 0.0).g * 0.6 + textureLod(uN, p * 27.0, 0.0).b * 0.4)); }      // and along the pavements
+  float r = length(p), x = uLand.y > 0.0 ? craterX(p) : craterNear(p), young = 0.0;
+  if (uLand.y > 0.0) {      // seedlings come up where trees fell, and over rubble and ruins if it rains enough
+    young = smoothstep(iT.z * 0.55, iT.z * 0.55 + 0.4, uLand.y * (0.55 + 0.45 * smoothstep(0.4, 3.0, x)));
+    if (r < uZone[1] || x < 2.6) green = max(green * step(uZone[1], r), step(0.35 + 0.65 * iT.w, uLake.z * uLand.y) * (x > 0.72 && x < 0.98 ? 0.0 : 1.0));
+  }
+  float keep = step(0.35 + 0.3 * iT.w, green) * step(textureLod(uWater, 0.5 + q / 32.0, 0.0).r, 0.3) * uCityOn * uPatch.x * (young > 0.0 ? 1.0 : step(1.3, x));
   float size = mix(0.006, 0.017, iT.z) * keep; vec2 d = p / max(r, 1e-5);
-  float down = r < uTrees && uShockR > 0.0 ? smoothstep(0.0, 0.12, uShockR - r - iT.w * 0.05) * step(iT.w, 1.15 - 0.6 * r / uTrees) : 0.0, ang = down * 1.45;
+  float down = r < uTrees && uShockR > 0.0 ? smoothstep(0.0, 0.12, uShockR - r - iT.w * 0.05) * step(iT.w, 1.15 - 0.6 * r / uTrees) : 0.0; if (down > 0.0 && young > 0.0) { size *= young; down = 0.0; } float ang = down * 1.45;
   // The mesh is a unit tube: a third become conifers, the rest broad crowns, each a little lopsided
   float fir = step(fract(iT.w * 7.0), 0.33), t = position.y, k = (t - 0.6) / 0.42, bump = 0.8 + 0.4 * fract(sin(dot(position.xz, vec2(31.7, 17.3)) + iT.w * 91.0 + t * 7.0) * 437.5);
   float rad = aPart > 0.5 ? 0.035 : mix(0.46 * sqrt(max(0.0, 1.0 - k * k)), 0.24 * (1.0 - t) * 1.15, fir) * bump, slope = aPart > 0.5 ? 0.0 : mix(k * 1.1, 0.35, fir);
   vec3 v = vec3(position.x * rad, t, position.z * rad) * size * mix(0.85, 1.15, fir); float h = v.y; vec2 xz = v.xz + d * h * sin(ang); v.y = h * cos(ang) + 0.0004;
-  float burnt = uIgnite > 0.0 ? uFire * smoothstep(1.0, 0.75, r / uIgnite) : 0.0;
+  float burnt = uIgnite > 0.0 && young == 0.0 ? max(uFire, uLand.z) * smoothstep(1.0, 0.75, r / uIgnite) : 0.0, floor_ = max(baseHeight(p), 0.0) * uExag;
+  if (uLand.y > 0.0 && x < 9.0) { float w, y; floor_ = surfaceHeight(p, w, y); keep *= step(w, 0.5); }
   nrm = normalize(vec3(position.x, slope + 0.001, position.z));
   tint = mix(mix(mix(vec3(0.045, 0.075, 0.022), vec3(0.02, 0.043, 0.02), fir) * (0.75 + 0.6 * fract(iT.w * 23.0)) + min(c, vec3(0.05)) * 0.5, vec3(0.09, 0.06, 0.04), aPart), vec3(0.012), burnt) * (0.75 + 0.5 * iT.w) * mix(0.6, 1.15, position.y);
-  return onSphere(p + xz, max(baseHeight(p), 0.0) * uExag + v.y) - (keep < 0.5 ? vec3(0.0, 1.0, 0.0) : vec3(0.0));
+  return onSphere(p + xz, floor_ + v.y) - (keep < 0.5 ? vec3(0.0, 1.0, 0.0) : vec3(0.0));
 }`;
 export const treeVert = SURFACE + TREE_BODY + /* glsl */`
 uniform mat4 projectionMatrix, viewMatrix; out vec3 vW, vN, vT;
@@ -886,7 +975,7 @@ export const carVert = SURFACE + /* glsl */`
 in vec4 iCar; in float iSeed; uniform float uShockR, uPx, uNight; uniform float uZone[5]; uniform vec2 uCarOn; out vec3 vN, vW, vO; flat out float vS, vHurt;
 void main(){
   float r = length(iCar.xy), hit = uShockR > 0.0 ? smoothstep(0.0, 0.06 + uShockR * 0.02, uShockR - r) * (1.0 - smoothstep(0.75, 1.1, r / max(uZone[2], 1e-4))) : 0.0, van = step(0.86, iSeed);
-  float keep = uCarOn.x * step(1.1, craterX(iCar.xy)), base = max(baseHeight(iCar.xy), 0.0) * uExag, far = length((viewMatrix * vec4(onSphere(iCar.xy, base), 1.0)).xyz), px = far / uPx;
+  float keep = uCarOn.x * step(1.1, craterNear(iCar.xy)), base = max(baseHeight(iCar.xy), 0.0) * uExag, far = length((viewMatrix * vec4(onSphere(iCar.xy, base), 1.0)).xyz), px = far / uPx;
   float grow = max(1.0, mix(0.8, 1.5, uNight) * px / 0.0045); keep *= 1.0 - smoothstep(4.0, mix(5.0, 9.0, uNight), grow);
   vec3 q = position * vec3(0.0044, 0.00145, 0.0018) * mix(vec3(1.0), vec3(1.5, 1.8, 1.15), van); vO = position;
   if (position.y > 0.6 && van < 0.5) q.x = q.x * 0.58 - 0.0003;                     // cabin

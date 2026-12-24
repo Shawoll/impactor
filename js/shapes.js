@@ -1,6 +1,6 @@
 // Shapes for the falling rock. Each is a distance from the centre in every direction, so any of them can be
 // sculpted onto the same even grid. Real ones follow the published dimensions; the fine detail is invented.
-import { mulberry } from './assets.js';
+import { mulberry } from './decode.js';
 
 /** ell: half-axes. top: spinning-top profile, lower is sharper. lobes: [centre, half-axes], all containing the origin. */
 export const SHAPES = {

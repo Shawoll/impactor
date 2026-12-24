@@ -1,6 +1,7 @@
 import { World } from './scene.js';
 import { LOCATIONS } from './locations.js';
 import { loadJSON } from './assets.js';
+import { prefetch } from './decode.js';
 import { simulate, casualties, windSpeed, MATERIALS } from './physics.js';
 import { toLocal, toLatLon } from './geo.js';
 import { loadPeople, loadCities, peopleTable, density, search, nearest, country } from './people.js';
@@ -12,6 +13,8 @@ import { SHAPES } from './shapes.js';
 import { t, nf, sig, dist, time, count, sk, setLang, translatePage, missing } from './i18n.js';
 import { PATHS } from './orbits.js';
 import { Voyage } from './voyage.js';
+import { Loader } from './loader.js';
+import { newSeed } from './land.js';
 
 // Put the data into the visitor's language before anything uses it
 for (const o of OBJECTS) { for (const k of ['name', 'kind', 'text']) o[k] = t(o[k]); o.facts = o.facts.map(f => f.map(x => t(x))); }
@@ -43,7 +46,7 @@ Object.assign(state, like(objectOf('apophis')));   // someone to meet straight a
 const sound = new Sound(store.get('sound') !== 'off'), wait = ms => new Promise(ok => setTimeout(ok, ms));
 // What the trips into space may use
 const voyage = new Voyage({
-  $, state, sound, dip: f => dip(f), get world() { return world; }, mode: m => { mode(m); labels(); }, insets: () => insets(), say: x => say(x), reduced: () => reduced, quick: params.has('quick'), busy: () => busy, sim: () => sim, stop: () => stop(),
+  $, state, sound, dip: f => dip(f), remember: () => remember(), get world() { return world; }, mode: m => { mode(m); labels(); }, insets: () => insets(), say: x => say(x), reduced: () => reduced, quick: params.has('quick'), busy: () => busy, sim: () => sim, stop: () => stop(),
   depth: () => seaDepth(), peopleWithin: (l, m) => peopleWithin(l, m), toll: (s, l) => toll(s, l), drop: () => drop(), change: p => change(p), choose: l => choose(l), anywhere: (a, b) => anywhere(a, b), describe: l => describe(l), toAim: () => { again(); syncControls(); },
   toImpact: () => { mode('impact'); $('report').hidden = false; u = 1; timeline(world.fx); labels(); world.setTime(at(1), 1); showTime(); $('play').textContent = t('Replay'); },
 });
@@ -82,7 +85,7 @@ function showSize() {
   if (world) { world.diameter = d / 1000; world.setMaterial(state.material, state.object?.tint); world.setShape(state.object?.shape ?? state.shape); }
   for (const b of $('sizeMarks').children) b.toggleAttribute('data-on', b.dataset.id === state.object?.id); card();
 }
-const remember = () => state.loc && history.replaceState(null, '', `${location.search}#${[state.loc.id, state.diameter, state.speed, state.angle, state.material, ...(state.object ? [state.object.id] : state.shape !== 'rough' ? [state.shape] : []), ...(state.night ? ['night'] : [])].join('/')}`);
+const remember = () => state.loc && history.replaceState(null, '', `${location.search}#${[state.loc.id, state.diameter, state.speed, state.angle, state.material, ...(state.object ? [state.object.id] : state.shape !== 'rough' ? [state.shape] : []), ...(state.night ? ['night'] : []), ...(sim || state.seed ? [`s${sim?.seed ?? state.seed}`] : [])].join('/')}`);
 function change(patch) {
   // Speed and angle may vary, but once the size, stuff or shape changes it is no longer that object
   if (state.object && !patch.object && ['diameter', 'material', 'shape'].some(k => k in patch && patch[k] !== state[k])) patch = { object: null, density: null, ...patch };
@@ -115,6 +118,7 @@ async function openGallery() {
 }
 
 async function choose(loc) {
+  if (body.dataset.mode === 'loading') return;   // reachable by keyboard behind the loading screen
   voyage.close(); state.moved = 0; stop(); leaveStreet(); if (pinned?.on || story) leaveCompare(true); if (!story) document.body.classList.remove('story'); state.loc = loc; busy = true; sim = null; const mine = ++token; $('report').hidden = true; $('probe').hidden = true;
   for (const b of $('places').children) b.dataset.id === loc.id ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current');
   mode('aim'); remember(); labels(); note(); showSize();
@@ -160,7 +164,7 @@ async function drop() {
   busy = true; sound.wake(); $('later').textContent = t('Days and years after');
   await voyage.arrive();
   const depth = seaDepth();
-  sim = simulate({ ...state, waterDepth: depth });
+  sim = simulate({ ...state, waterDepth: depth }); sim.seed = state.seed ?? newSeed(); state.seed = null; remember();   // a shared link brings its own scar, then every drop makes a new one
   const { lat, lon } = state.loc; if (lat < -65 || lat > 80 || (lat > 63 && lon > -50 && lon < -27)) sim.ignition = sim.treesDown = 0;   // ice sheets don't burn
   world.clearImpact(); const fx = world.prepare(sim); world.touched = false; $('probe').hidden = true;
   mode('fall');
@@ -493,19 +497,26 @@ function loop(now) {
     if (playing) { u = Math.min(1, u + dt / DURATION); if (u >= 1) { playing = false; $('play').textContent = t('Replay'); } }
     if (!two) world.setTime(at(u), u); showTime(); sound.set(playing ? { rumble: Math.exp(-u * 3.2) * 0.8, roar: Math.exp(-u * 6) * 0.6, wind: 0.12 * (1 - u) } : {});
     if (!world.touched) world.goal = { view: two ? world.splitView(u) : world.playView(u), rate: 4 };
-  } else sound.set(m === 'fall' ? { roar: 0.75, wind: 0.5 } : {});
+  } else if (m !== 'after') sound.set(m === 'fall' ? { roar: 0.75, wind: 0.5 } : {});
   world.render(now, at0(), u); if (world.space.on) voyage.tags(); capture.frame(); moveLabels(); requestAnimationFrame(loop);
 }
 
 async function start() {
+  const loader = new Loader(reduced); await loader.paint();
   try { world = new World($('view'), { reducedMotion: reduced }); }
-  catch (e) { console.error(e); say(t('This needs WebGL 2. Turn on hardware acceleration or try another browser.')); return; }
+  catch (e) { console.error(e); loader.fail(t('This needs WebGL 2. Turn on hardware acceleration or try another browser.')); return; }
   capture = new Capture($('view')); wire(); showSize(); world.cam.dist = globeDist(); world.cam.el = 1.2;
-  try { const [p] = await Promise.all([loadJSON('population.json'), world.loadGlobe()]); pop = p; await world.warm(); sound.prepare(); }
-  catch (e) { console.error(e); say(t('Couldn’t load the map data. Check your connection and reload. Opening the file directly doesn’t work: it needs a web server.')); return; }
-  say(''); mode('globe'); labels(); Object.assign(world.insetNow, world.inset); last = performance.now(); requestAnimationFrame(loop);
+  const done = n => loader.done(n), nice = (n, p) => p.catch(e => console.warn(n, e.message)).then(() => done(n));   // these can be fetched again when needed
+  try {
+    [pop] = await Promise.all([loadJSON('population.json').then(p => (done('table'), p)), world.loadGlobe(done), nice('people', loadPeople()), nice('towns', loadCities())]);
+    sound.prepare(); await world.warm(done);
+  }
+  catch (e) { console.error(e); loader.fail(t('Couldn’t load the map data. Check your connection and reload. Opening the file directly doesn’t work: it needs a web server.')); return; }
+  // The listed places are 20 MB, so phones fetch only the one that is picked
+  loader.finish(); if (!world.small) setTimeout(() => prefetch(LOCATIONS, () => !busy && !document.hidden), 4000); mode('globe'); labels(); Object.assign(world.insetNow, world.inset); last = performance.now(); requestAnimationFrame(loop);
   const t0 = performance.now(), fade = () => { const k = clamp((performance.now() - t0) / 900); world.final.uniforms.uFade.value = k; if (k < 1) requestAnimationFrame(fade); }; fade();
   const [id, d, s, a, m, ...more] = decodeURIComponent(location.hash.slice(1)).split('/'), xy = id.match(/^at:(-?[\d.]+),(-?[\d.]+)$/), loc = LOCATIONS.find(l => l.id === id) ?? (xy && Math.abs(xy[1]) <= 90 && Math.abs(xy[2]) <= 180 ? anywhere(+xy[1], +xy[2]) : null);
+  state.seed = +more.find(x => /^s\d{1,4}$/.test(x))?.slice(1) || null;
   if (more.includes('night')) { state.night = world.night = true; $('night').setAttribute('aria-pressed', true); }
   if (loc) {
     if (d) Object.assign(state, { diameter: clamp(+d || 340, 10, 20000), speed: clamp(+s || 20, 11, 72), angle: clamp(+a || 45, 10, 90), material: m in MATERIALS ? m : 'stone', shape: more.find(x => SHAPES[x]?.label) ?? 'rough', object: null, density: null });

@@ -1,10 +1,18 @@
 // Turns plain footprints into something that reads as a city: setbacks, roof plant, spires, gabled houses, bridges.
 const hash = (x, z, k = 0) => { const s = Math.sin(x * 9170.1 + z * 31171.7 + k * 74.7) * 43758.5453; return s - Math.floor(s); };
-export const KIND = { block: 0, house: 1, bridge: 2 };
+export const KIND = { block: 0, house: 1, bridge: 2, roof: 3 };
+/** How a region builds: share of pitched roofs, and how much of its plaster is painted or sand-coloured. */
+export function styleOf(lat, lon) {
+  if (lat > 35 && lat < 71 && lon > -11 && lon < 45) return { pitch: 0.8, paint: 0.85, sand: 0 };
+  if (lat > 10 && lat < 38 && lon > -18 && lon < 62) return { pitch: 0, paint: 0.1, sand: 0.9 };
+  if (lat > 30 && lat < 46 && lon > 128 && lon < 146) return { pitch: 0.45, paint: 0.2, sand: 0.05 };
+  if (lat < 24 && lon < -34) return { pitch: 0.3, paint: 0.75, sand: 0.15 };
+  return { pitch: 0.3, paint: 0.25, sand: 0.05 };
+}
 
 const rank = b => { const i = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'].indexOf(b.kind); return i < 0 ? 9 : i; };
 /** buildings: [{x, z, w, d, a, h}] in km, biggest first. Returns instance arrays for boxes and houses. */
-export function dress(buildings, bridges = [], ground = () => 0) {
+export function dress(buildings, bridges = [], ground = () => 0, style = { pitch: 0.3 }) {
   const boxes = [], houses = [];
   const put = (list, b, w, h, d, lift, total, kind, base) => list.push([b.x, b.z, w, h, d, b.a, base, lift, total, kind]);
   const pylons = [];      // carriageways, tracks and footpaths of one crossing share a single pair of towers
@@ -16,7 +24,16 @@ export function dress(buildings, bridges = [], ground = () => 0) {
   }
   for (const b of buildings) {
     const { w, d, h } = b, base = ground(b.x, b.z), r = hash(b.x, b.z), q = hash(b.x, b.z, 1), thin = Math.min(w, d);
-    if (h < 0.0125 && w * d < 0.00042) { put(houses, b, w, h * 1.12 + 0.0012, d, 0, h, KIND.house, base); continue; }
+    const long = w >= d ? b : { x: b.x, z: b.z, a: b.a + Math.PI / 2 }, L = Math.max(w, d), near = b.x * b.x + b.z * b.z < 2.6;   // ridges run along the longer side
+    const chimney = top => { if (near && q > 0.35) { const u = (r - 0.5) * L * 0.7, v = thin * 0.14; put(boxes, { x: b.x + u * Math.cos(long.a) - v * Math.sin(long.a), z: b.z + u * Math.sin(long.a) + v * Math.cos(long.a), a: long.a }, 0.0011, 0.0024, 0.0008, top, top, KIND.bridge, base); } };
+    if (h < 0.0125 && w * d < 0.00042 && !(style.pitch === 0 && r < 0.9)) { const H = h * 1.12 + 0.0012; put(houses, long, L, H, thin, 0, h, KIND.house, base); chimney(H * 0.78); continue; }
+    if (h < 0.027 && thin < 0.021 && thin > 0.004 && L < 0.09 && q < style.pitch) {       // plastered town house under a tiled roof
+      const up = Math.min(thin * 0.42, 0.0062); put(boxes, b, w, h, d, 0, h, 0, base); put(houses, long, L * 1.012, up, thin * 1.04, h, h, KIND.roof, base); chimney(h + up * 0.45); continue;
+    }
+    if (h > 0.009 && h < 0.032 && thin > 0.042 && L < 0.16 && r < 0.6) {                      // a block round a courtyard
+      const m = 0.0135, c = Math.cos(b.a), s = Math.sin(b.a), wing = (u, v, W, D) => { const p = { x: b.x + u * c - v * s, z: b.z + u * s + v * c, a: b.a }; put(boxes, p, W, h, D, 0, h, 0, base); if (q < style.pitch) put(houses, W >= D ? p : { ...p, a: p.a + Math.PI / 2 }, Math.max(W, D), 0.005, Math.min(W, D) * 1.04, h, h, KIND.roof, base); };
+      wing(0, (d - m) / 2, w, m); wing(0, (m - d) / 2, w, m); wing((w - m) / 2, 0, m, d - 2 * m); wing((m - w) / 2, 0, m, d - 2 * m); continue;
+    }
     if (h > 0.045 && thin > 0.014) {
       if (r < 0.62) {                                                    // stepped tower
         const a = 0.16 + 0.2 * q, c = a + (1 - a) * (0.55 + 0.25 * r), n1 = 0.78 + 0.12 * q, n2 = n1 * (0.68 + 0.16 * r);

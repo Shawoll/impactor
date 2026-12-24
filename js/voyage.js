@@ -3,6 +3,7 @@ import { t, nf, sig, dist, span, time, count, monthYear } from './i18n.js';
 import { PATHS, WINDOW, lap, where, PLANETS, AU, DAYS, collision, dateOf, today } from './orbits.js';
 import { METHODS, warnOf, warnTo, deflect, enough, evacuated } from './deflect.js';
 import { aftermath, lasting } from './aftermath.js';
+import { chronicle, marks, landed, newSeed } from './land.js';
 import { simulate, MATERIALS } from './physics.js';
 import { toLatLon, distance } from './geo.js';
 import { loadCities, loadPeople, bigTowns } from './people.js';
@@ -13,7 +14,7 @@ const YEAR = 365.25 * 86400, DAY = 86400;
 export class Voyage {
   constructor(app) {
     this.app = app; this.seen = new Set(); this.plan = { method: 'probe', count: 1, warning: 10 }; this.run = null; this.waves = new WeakMap();
-    const { $ } = app; $('skip').onclick = () => { if (this.run) this.run.skip = true; }; $('rockPath').onclick = () => this.path(); $('rockStop').onclick = () => this.mission(); $('later').onclick = () => (this.after ? this.leave() : this.years());
+    const { $ } = app; $('skip').onclick = () => { if (this.run) this.run.skip = true; }; $('rockPath').onclick = () => this.path(); $('rockStop').onclick = () => this.mission(); $('later').onclick = () => (this.after ? this.leave() : this.later());
     addEventListener('keydown', e => { if (e.key !== 'Escape' || document.querySelector('dialog[open]') || document.body.classList.contains('recording')) return; if (this.run?.skippable) this.run.skip = true; else if (this.after) this.leave(); else if (this.view) this.back(); });
   }
   get space() { return this.app.world.space; }
@@ -29,7 +30,7 @@ export class Voyage {
     [...box.children].forEach((el, i) => { const w = want[i]; let on = w?.at; if (on && (under(on) || used.some(u => Math.abs(u[0] - on[0]) < 78 && Math.abs(u[1] - on[1]) < 20))) on = null; el.style.visibility = on ? 'visible' : 'hidden'; if (!on) return; used.push(on); if (el.textContent !== w.text) el.textContent = w.text; if (el.className !== (w.kind ?? '')) el.className = w.kind ?? ''; el.style.transform = `translate(${on[0].toFixed(1)}px, ${on[1].toFixed(1)}px)`; });
   }
   panel(html) { const p = this.app.$('voyage'); p.innerHTML = html; p.hidden = false; p.scrollTop = 0; this.app.insets(); return p; }
-  close() { this.space.closeMap(); this.space.on = null; this.view = null; this.marks = null; this.run = null; this.after = null; this.app.$('voyage').hidden = true; this.app.$('caption').hidden = true; this.app.$('spaceTags').innerHTML = ''; this.app.$('skip').hidden = true; }
+  close() { this.space.closeMap(); this.space.on = null; if (this.app.world.aged) this.app.world.young(); this.view = null; this.marks = null; this.run = null; this.after = null; this.app.$('voyage').hidden = true; this.app.$('caption').hidden = true; this.app.$('spaceTags').innerHTML = ''; this.app.$('skip').hidden = true; }
   /** Back to the rock above its target. */
   async back() { if (this.moving) return; this.moving = true; await this.app.dip(() => { this.close(); this.app.toAim(); }); this.moving = false; }
   /** Play something over a number of seconds; false if the visitor skips it. */
@@ -138,14 +139,43 @@ export class Voyage {
   }
 
   // ---- The years after ----
-  static lasting = lasting;
+  static lasting = sim => landed(sim) || lasting(sim);
+  /** Start with the land where it fell, or with the whole planet if it fell into the sea. */
+  later() { const sim = this.app.sim(); if (sim) return landed(sim) ? this.land() : this.years(); }
+  /** The scar itself, seen from close by, from the first day to fifty thousand years on. */
+  async land(x = 0) {
+    const { app } = this, { $, state, world } = app, sim = app.sim(); if (!sim || app.busy() || this.moving) return; this.moving = true; app.stop(); $('report').hidden = true; $('later').textContent = t('Back to the map');
+    let G, C, before = false;
+    await app.dip(() => {
+      if (this.after) this.close(); app.mode('after'); G = world.ground(world.fx.cr || 1); C = chronicle(sim, G, app.toll(sim, state.loc)); world.setAge(G, C.state(C.at(x)));
+      world.touched = false; world.goal = null; Object.assign(world.cam, world.ageView());
+    });
+    const apart = (innerWidth > 720 ? 158 : 118) / Math.max(200, $('timeMarks').offsetWidth), shown = []; for (const e of C.events) { const at = C.when(e.s); if (shown.every(q => Math.abs(q[0] - at) > apart) && at > 0.04 && at < 0.97) shown.push([at, e]); }
+    $('timeMarks').innerHTML = shown.map(([at, e]) => `<button type="button" style="left:${at * 100}%" data-u="${at + 0.004}"><b>${span(e.s)}</b>${e.title}</button>`).join('');
+    this.panel(`<h2 id="eraName"></h2><p id="eraText"></p><dl>${marks(sim).map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}<div id="lakeRow"><dt>${t('Lake')}</dt><dd id="lakeNow"></dd></div></dl>
+      <div class="acts"><button type="button" id="landBefore" aria-pressed="false">${t('Show it before')}</button>${sim.crater ? `<button type="button" id="landAgain">${t('Another scar')}</button>` : ''}${lasting(sim) ? `<button type="button" id="landWorld">${t('The whole Earth')}</button>` : ''}</div>
+      <p class="small">${sim.crater ? t('Every drop leaves a different scar. It follows what real craters look like, but the details are invented, and nobody rebuilds anything.') : t('Drawn as if nobody rebuilds anything.')}</p>`);
+    $('landBefore').onclick = () => { before = !before; $('landBefore').setAttribute('aria-pressed', before); $('landBefore').textContent = before ? t('Show it after') : t('Show it before'); };
+    if ($('landAgain')) $('landAgain').onclick = async () => { if (this.moving) return; this.moving = true; await app.dip(() => { sim.seed = newSeed(); world.reshape(sim.seed); app.remember(); }); this.moving = false; };
+    if ($('landWorld')) $('landWorld').onclick = () => this.years();
+    const V = this.after = { x, on: true, seek: q => { V.x = q; V.on = false; V.label(); }, label: () => { $('play').textContent = V.on ? t('Pause') : V.x >= 1 ? t('Replay') : t('Play'); }, toggle: () => { if (V.x >= 1) V.x = 0; V.on = !V.on; V.label(); } }; V.label();
+    const put = (id, v) => { if ($(id).textContent !== v) $(id).textContent = v; };
+    this.view = { frame: dt => {
+      if (V.on) { V.x = Math.min(1, V.x + dt / 36); if (V.x >= 1) { V.on = false; V.label(); } } const s = V.s = C.at(V.x), q = C.state(s);
+      world.setAge(G, before ? null : q); if (!world.touched && !app.reduced() && V.on) world.cam.az += dt * 0.035;
+      let e = C.events[0]; for (const w of C.events) if (w.s <= s * 1.02) e = w; put('eraName', before ? t('Before the impact') : e.title); put('eraText', before ? t('This is how the land looked the day before.') : e.text);
+      const l = G.sea || !sim.crater ? null : C.lake(s); $('lakeRow').hidden = !l || before; if (l) put('lakeNow', t('{wide} wide, {deep} deep', { wide: dist(l.wide), deep: dist(l.deep) }));
+      put('figureNote', before ? t('until impact') : sim.airburst ? t('since the explosion') : t('since impact')); const f = span(before ? DAY : s); if (V.f !== f) { V.f = f; $('figure').textContent = f; } $('time').value = V.x * 1000; $('time').setAttribute('aria-valuetext', f);
+      app.sound.set(V.on ? { wind: 0.14 } : {});
+    } }; this.moving = false;
+  }
   async years() {
     const { app } = this, { $, state } = app, sim = app.sim(); if (!sim || app.busy() || this.moving) return; this.moving = true; app.stop(); $('report').hidden = true; $('later').textContent = t('Back to the map');
     const wave = sim.waveSource > 2 ? await this.wave(sim).catch(e => { console.warn('Tsunami:', e.message); return null; }) : null, coast = wave?.coast ?? [], dead = app.toll(sim, state.loc), A = aftermath(sim, { dead, coast }), Q = this.space.Q, z = Object.fromEntries(sim.zones.map(q => [q.id, q.r / 1000]));
-    await app.dip(() => { app.mode('after'); this.space.openAfter(state.loc.lat, state.loc.lon); if (wave) Q.uArrive.value = wave.map; Q.uScar.value = z.collapse || z.windows * 0.5; });
+    await app.dip(() => { if (this.after) this.close(); app.mode('after'); this.space.openAfter(state.loc.lat, state.loc.lon); if (wave) Q.uArrive.value = wave.map; Q.uScar.value = z.collapse || z.windows * 0.5; });
     const apart = (innerWidth > 720 ? 158 : 118) / Math.max(200, $('timeMarks').offsetWidth), shown = []; for (const e of A.events) { const x = A.when(e.s); if (shown.every(q => Math.abs(q[0] - x) > apart) && x > 0.04 && x < 0.97) shown.push([x, e]); }
     $('timeMarks').innerHTML = shown.map(([x, e]) => `<button type="button" style="left:${x * 100}%" data-u="${x + 0.004}"><b>${span(e.s)}</b>${e.title}</button>`).join('');
-    this.panel('<h2 id="eraName"></h2><p id="eraText"></p><dl><div><dt id="eraA"></dt><dd id="cold"></dd></div><div><dt id="eraB"></dt><dd id="light"></dd></div></dl><p class="small" id="eraNote"></p>'); $('eraA').textContent = t('Temperature'); $('eraB').textContent = t('Sunlight'); $('eraNote').textContent = t('Very uncertain. Based on two climate studies of asteroid impacts.');
+    this.panel(`<h2 id="eraName"></h2><p id="eraText"></p><dl><div><dt id="eraA"></dt><dd id="cold"></dd></div><div><dt id="eraB"></dt><dd id="light"></dd></div></dl>${landed(sim) ? `<div class="acts"><button type="button" id="landHere">${t('The land here')}</button></div>` : ''}<p class="small" id="eraNote"></p>`); if ($('landHere')) $('landHere').onclick = () => this.land(); $('eraA').textContent = t('Temperature'); $('eraB').textContent = t('Sunlight'); $('eraNote').textContent = t('Very uncertain. Based on two climate studies of asteroid impacts.');
     const V = this.after = { x: 0, on: true, seek: x => { V.x = x; V.on = false; V.label(); }, label: () => { $('play').textContent = V.on ? t('Pause') : V.x >= 1 ? t('Replay') : t('Play'); }, toggle: () => { if (V.x >= 1) V.x = 0; V.on = !V.on; V.label(); } }; V.label();
     this.marks = () => [{ at: this.space.spotOn(state.loc.lat, state.loc.lon), text: state.loc.name, kind: 'me' }, ...(V.s < 60 * 3600 ? coast : []).map(c => ({ at: this.space.spotOn(c.lat, c.lon), text: `${c.name}, ${span(c.time)}`, kind: V.s >= c.time ? 'hit' : '' }))];
     let era = null; const put = (id, v) => { if ($(id).textContent !== v) $(id).textContent = v; };

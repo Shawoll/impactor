@@ -2,7 +2,6 @@
 import * as T from '../vendor/three.min.js';
 import * as G from './shaders.js';
 import * as S from './space-shaders.js';
-import { loadImage } from './assets.js';
 import { where, curve, PLANETS, collision } from './orbits.js';
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), mix = (a, b, t) => a + (b - a) * t, ease = t => t * t * (3 - 2 * t), step = (a, b, x) => ease(clamp((x - a) / (b - a)));
@@ -41,7 +40,7 @@ export class Space {
   }
   /** Compile and draw once, out of sight, so that the first use doesn't stutter. */
   async warm() {
-    loadImage(this.world.renderer, 'moon.webp', { repeatX: true }).then(t => { this.Q.uMoon.value = t; }).catch(() => {});
+    for (const m of [this.rock, ...this.bits]) m.geometry = this.world.rock.geometry;
     const r = this.world.renderer; this.ring('Earth'); const c = this.camera; c.position.set(0, 3, 30); c.lookAt(0, 0, 0); c.updateMatrixWorld();
     for (const s of this.scenes) { r.setRenderTarget(this.world.rtScene); await Promise.race([r.compileAsync(s, c), new Promise(d => setTimeout(d, 4000))]); r.setRenderTarget(this.world.rtScene); r.render(s, c); } r.setRenderTarget(null);
   }

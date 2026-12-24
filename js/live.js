@@ -138,15 +138,3 @@ function despike(h, n, b = 16) {
     const k = y * n + x; if (h[k] > hi + 0.7 || h[k] < lo - 0.7) h[k] = med[Y * m + X];
   }
 }
-
-/** Kilometres from each cell to the nearest sea cell (h < 0), by a two-pass sweep. */
-export function coastDistance(km, w, h, cell, wrap = false) {
-  const d = new Float32Array(w * h), D = cell * Math.SQRT2;
-  for (let i = 0; i < d.length; i++) d[i] = km[i] < -0.0005 ? 0 : 9999;
-  const at = (x, y) => { if (y < 0 || y >= h) return 9999; if (x < 0 || x >= w) { if (!wrap) return 9999; x = (x + w) % w; } return d[y * w + x]; };
-  for (let pass = 0; pass < (wrap ? 2 : 1); pass++) {
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x; if (d[i]) d[i] = Math.min(d[i], at(x - 1, y) + cell, at(x, y - 1) + cell, at(x - 1, y - 1) + D, at(x + 1, y - 1) + D); }
-    for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) { const i = y * w + x; if (d[i]) d[i] = Math.min(d[i], at(x + 1, y) + cell, at(x, y + 1) + cell, at(x + 1, y + 1) + D, at(x - 1, y + 1) + D); }
-  }
-  return d;
-}

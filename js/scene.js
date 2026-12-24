@@ -1,14 +1,16 @@
 import * as T from '../vendor/three.min.js';
 import * as G from './shaders.js';
-import { sculpt } from './shapes.js';
 import { Space } from './space.js';
 import { Traffic, roadsFrom } from './traffic.js';
-import { loadImage, loadHeights, heightTexture, loadBuildings, loadStreets, loadJSON, noise2D, noise3D, mulberry } from './assets.js';
+import { loadImage, heightTexture, loadStreets, noiseTexture2D, noiseTexture3D } from './assets.js';
+import { mulberry, readPatch, groundAt, footprints, HALF } from './decode.js';
+import { work } from './work.js';
 import { LOCATIONS } from './locations.js';
 import { Live } from './live.js';
-import { dress } from './city.js';
+import { dress, styleOf } from './city.js';
 import { toLatLon } from './geo.js';
 import { windSpeed } from './physics.js';
+import { scar } from './land.js';
 
 const R = 6371, RAD = Math.PI / 180, CITY = 4.7;
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -25,7 +27,7 @@ function frame(lat, lon) {
   return new T.Quaternion().setFromRotationMatrix(m);
 }
 
-const DAY = V(-0.66, 0.5, 0.56).normalize(), NIGHT = V(-0.52, -0.42, 0.62).normalize(), HALF = [16, 160, 1600];
+const DAY = V(-0.66, 0.5, 0.56).normalize(), NIGHT = V(-0.52, -0.42, 0.62).normalize();
 /** Same mapping as the shader: local plane plus height to world space. */
 function onSphere(x, z, h) {
   const r = Math.hypot(x, z), t = r / R, k = r > 1e-9 ? (R + h) * Math.sin(t) / r : 0;
@@ -43,9 +45,9 @@ const ROCKS = {
 const TIERS = [
   { dpr: 1, samples: 0, vol: 3, steps: 28, mesh: 0, city: 0.35, trees: 0.25, rocks: 0.35, shadow: 2048 },
   { dpr: 1.5, samples: 2, vol: 2, steps: 40, mesh: 1, city: 0.7, trees: 0.6, rocks: 0.7, shadow: 4096 },
-  { dpr: 2, samples: 4, vol: 2, steps: 52, mesh: 1, city: 1, trees: 1, rocks: 1, shadow: 4096 },
+  { dpr: 2, samples: 4, vol: 2, steps: 52, mesh: 2, city: 1, trees: 1, rocks: 1, shadow: 4096 },
 ];
-const MESH = [[420, 380], [860, 760]];
+const MESH = [[420, 380], [640, 540], [860, 760]];
 
 export class World {
   constructor(canvas, { reducedMotion = false } = {}) {
@@ -54,7 +56,7 @@ export class World {
     r.autoClear = false; r.toneMapping = T.NoToneMapping; r.outputColorSpace = T.LinearSRGBColorSpace;
     r.debug.checkShaderErrors = new URLSearchParams(location.search).has('debug');
     this.small = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 700;
-    this.scale = 1; this.frames = []; this.time = 0;
+    this.fine = this.small ? 72 : 128; this.scale = 1; this.frames = []; this.time = 0;
     const info = r.getContext().getExtension('WEBGL_debug_renderer_info'), gpu = this.gpu = info ? String(r.getContext().getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
     this.tier = this.small || /Intel|SwiftShader|llvmpipe|Mali|Adreno|PowerVR|Basic Render/i.test(gpu) ? 0 : /Apple M\d|RTX|RX \d{4}/i.test(gpu) ? 2 : 1;
 
@@ -71,10 +73,10 @@ export class World {
     this.blank = blank; this.flat = flat;
     const u = v => ({ value: v });
     this.U = {
-      uGeo: u(new T.Matrix3()), uHG: u(flat), uH0: u(flat), uH1: u(flat), uH2: u(flat), uN: u(noise2D()), uVol: u(null),
+      uGeo: u(new T.Matrix3()), uHG: u(flat), uH0: u(flat), uH1: u(flat), uH2: u(flat), uN: u(blank), uVol: u(null),
       uDayG: u(blank), uNightT: u(blank), uNight: u(0), uP0: u(new T.Vector2()), uSt: u(blank), uStC: u(new T.Vector4(0, 0, 1, 0)), uObsOn: u(0), uObsM: u(new T.Matrix3()), uObsP: u(new T.Vector2()), uPin: u(V(0, 0, 0)), uTreeC: u(V(0, 0, 2.6)), uGust: u(0), uSear: u(0), uAspect: u(1),
       uClouds: u(blank), uC0: u(blank), uC1: u(blank), uC2: u(blank), uWater: u(blank),
-      uPatch: u(V(0, 0, 0)), uExag: u(1), uBase: u(0), uCr: u(new T.Vector4()), uComplex: u(0), uWave: u(new T.Vector4(0, 0, 1, 1)), uCav: u(new T.Vector2()),
+      uPatch: u(V(0, 0, 0)), uExag: u(1), uBase: u(0), uCr: u(new T.Vector4()), uComplex: u(0), uSeed: u(new T.Vector4()), uTown: u(new T.Vector2(0.3, 0)), uForm: u(new T.Vector4(4, 0, 0, 0)), uBreach: u(new T.Vector4(1, 0, 0, 0)), uLand: u(new T.Vector4()), uLake: u(new T.Vector4(-1e3, 0, 0.6, 0)), uWave: u(new T.Vector4(0, 0, 1, 1)), uCav: u(new T.Vector2()),
       uSun: u(this.sun), uAst: u(new T.Vector4()), uFlashPos: u(new T.Vector4(0, 1, 0, 1)), uFlashCol: u(V(0, 0, 0)),
       uShadowM: u(new T.Matrix4()), uShadow: u(null), uShadowOn: u(0), uShockR: u(0), uZone: u([0, 0, 0, 0, 0]), uIgnite: u(0), uFire: u(0), uTime: u(0), uDust: u(0),
       uCloud: u(1), uCamDist: u(1e4), uMelt: u(0), uHover: u(-1), uRings: u(0), uMesh: u(0), uEjecta: u(0), uPix: u(0.01), uReentry: u(new T.Vector2()),
@@ -99,19 +101,9 @@ export class World {
   }
 
   buildEarth() {
-    this.grids = MESH.map(([nr, na]) => {
-      const grid = new Float32Array((nr + 1) * (na + 1) * 2), idx = new Uint32Array(nr * na * 6);
-      for (let i = 0, k = 0; i <= nr; i++) for (let j = 0; j <= na; j++) { grid[k++] = i / nr; grid[k++] = j / na; }
-      for (let i = 0, k = 0; i < nr; i++) for (let j = 0; j < na; j++) {
-        const a = i * (na + 1) + j, b = a + na + 1;
-        idx[k++] = a; idx[k++] = a + 1; idx[k++] = b; idx[k++] = a + 1; idx[k++] = b + 1; idx[k++] = b;
-      }
-      const g = new T.BufferGeometry();
-      g.setAttribute('aGrid', new T.BufferAttribute(grid, 2)); g.setIndex(new T.BufferAttribute(idx, 1)); g.userData = [nr, na];
-      return g;
-    });
+    this.grids = [];
     this.cells = new T.Vector2();
-    this.earth = this.add(this.grids[0], this.mat(G.earthVert, G.earthFrag, { side: T.FrontSide }, { uCells: { value: this.cells } }));
+    this.earth = this.add(new T.BufferGeometry(), this.mat(G.earthVert, G.earthFrag, { side: T.FrontSide }, { uCells: { value: this.cells } }));
     this.clouds = this.add(new T.SphereGeometry(1, 256, 160), this.mat(G.cloudVert, G.cloudFrag, { transparent: true, depthWrite: false }), 2);
   }
 
@@ -129,7 +121,7 @@ export class World {
 
   buildEffects() {
     // Asteroid: a cube-sphere, so its polygons are even everywhere, then sculpted
-    this.shapes = new Map(); this.rock = this.add(this.shapeOf('rough', sculpt('rough', this.small ? 72 : 128)), this.mat(G.asteroidVert, G.asteroidFrag, {}, {
+    this.shapes = new Map(); this.rock = this.add(new T.BufferGeometry(), this.mat(G.asteroidVert, G.asteroidFrag, {}, {
       uHeadng: { value: V(0, -1, 0) }, uHeat: { value: 0 }, uTintA: { value: V(0, 0, 0) }, uTintB: { value: V(0, 0, 0) }, uMetal: { value: 0 }, uIce: { value: 0 }, uRot: { value: new T.Matrix3() }, uSpace: { value: 0 } }), 1);
     this.rock.visible = false; this.setMaterial('stone');
 
@@ -161,13 +153,13 @@ export class World {
       const m = new T.Mesh(new T.InstancedBufferGeometry(), this.mat(pre + vert, withShadow(frag), {}, {}, T.RawShaderMaterial));
       const sm = this.mat(pre + shadowVert, G.emptyFrag, { side: T.DoubleSide, colorWrite: false }, {}, T.RawShaderMaterial); delete sm.uniforms.uShadow;
       m.shade = new T.Mesh(m.geometry, sm);
-      for (const [o, to] of [[m, this.scene], [m.shade, this.shadowScene]]) { o.frustumCulled = false; to.add(o); }
+      for (const [o, to] of [[m, this.scene], [m.shade, this.shadowScene]]) { o.frustumCulled = false; o.renderOrder = -2; to.add(o); }   // before the ground, whose pixels cost more and are then skipped wherever a building hides them
       m.visible = false; return m;
     };
     this.boxes = solid(G.buildingVert, G.buildingFrag, G.buildingShadowVert); this.houses = solid(G.buildingVert, G.buildingFrag, G.buildingShadowVert);
     this.trees = solid(G.treeVert, G.treeFrag, G.treeShadowVert); this.trees.geometry = this.trees.shade.geometry = treeGeometry(44000);
 
-    this.traffic = new Traffic(this.tier ? 6000 : 1800); const cg = new T.InstancedBufferGeometry(), n0 = BOX.pos.length, body = new Float32Array(n0 * 2), bn = new Float32Array(n0 * 2), at = n0 / 3;
+    this.traffic = new Traffic(this.tier ? 10000 : 3200); const cg = new T.InstancedBufferGeometry(), n0 = BOX.pos.length, body = new Float32Array(n0 * 2), bn = new Float32Array(n0 * 2), at = n0 / 3;
     BOX.pos.forEach((v, i) => { const y = i % 3 === 1; body[i] = y ? v * 0.6 : v; body[n0 + i] = y ? 0.61 + v * 0.39 : v; }); bn.set(BOX.nor); bn.set(BOX.nor, n0);
     cg.setIndex([...BOX.ix, ...BOX.ix.map(i => i + at)]); cg.setAttribute('position', new T.BufferAttribute(body, 3)); cg.setAttribute('normal', new T.BufferAttribute(bn, 3));
     cg.setAttribute('iCar', this.carPos = new T.InstancedBufferAttribute(this.traffic.pos, 4).setUsage(35048 /* gl.DYNAMIC_DRAW */)); cg.setAttribute('iSeed', new T.InstancedBufferAttribute(new Float32Array(this.traffic.max).map(mulberry(31)), 1));
@@ -194,23 +186,27 @@ export class World {
   }
 
   /** Compile every shader now, so nothing stalls when the city or the explosion first appears. */
-  async warm() {
+  async warm(done = () => {}) {
+    const breathe = () => new Promise(ok => setTimeout(ok));   // lets the loading screen move between two heavy steps
     const r = this.renderer, hidden = this.scene.children.filter(o => !o.visible); hidden.forEach(o => { o.visible = true; });
     const jobs = []; const go = (target, scene, cam) => { r.setRenderTarget(target); jobs.push(r.compileAsync(scene, cam)); };
     go(this.rtScene, this.scene, this.camera); go(this.shadowRT, this.shadowScene, this.camera);
     for (const [m, t] of [[this.volume, this.rtVol], [this.atmo, this.rtLit], [this.down, this.rtLit], [this.upm, this.rtLit], [this.final, null]]) { this.quad.material = m; go(t, this.quadScene, this.quadCam); }
     r.setRenderTarget(null); hidden.forEach(o => { o.visible = false; });
-    await Promise.race([Promise.all(jobs), new Promise(d => setTimeout(d, 8000))]);
+    await Promise.race([Promise.all(jobs), new Promise(d => setTimeout(d, 8000))]); done('shaders'); await breathe();
     // Graphics drivers finish the job only at the first real draw, so draw everything once behind the loading screen
     try {
       const one = (n, o) => { const g = new T.BufferGeometry(); for (const [k, w] of o) g.setAttribute(k, new T.BufferAttribute(new Float32Array(n * w), w)); return g; }, dust = one(3, [['aPos', 4], ['aSeed', 4], ['aAt', 1], ['position', 3]]);
-      const p = this.cityGeometry([{ x: 0, z: 0, w: 0.02, d: 0.02, h: 0.01, a: 0 }, { x: 0.1, z: 0, w: 0.04, d: 0.04, h: 0.03, a: 0 }], [], { loc: { lat: 28, lon: 2 }, levels: [] }), was = hidden.map(o => o.geometry);
+      const p = this.cityGeometry([{ x: 0, z: 0, w: 0.02, d: 0.02, h: 0.01, a: 0 }, { x: 0.1, z: 0, w: 0.04, d: 0.04, h: 0.03, a: 0 }], [], { loc: { lat: 28, lon: 2 }, levels: [], h: [] }), was = hidden.map(o => o.geometry);
       hidden.forEach(o => { o.visible = true; if (o === this.rubble || o === this.puffs || o === this.smoke) o.geometry = dust; });
       [this.boxes, this.houses].forEach((m, i) => { m.geometry = m.shade.geometry = p[i]; }); this.cars.geometry.instanceCount = 1;
       const shades = [this.boxes, this.houses, this.trees].map(m => m.shade); shades.forEach(m => { m.visible = true; });
-      r.setRenderTarget(this.shadowRT); r.clear(); r.render(this.shadowScene, this.camera); r.setRenderTarget(this.rtScene); r.clear(); r.render(this.scene, this.camera);
+      r.setRenderTarget(this.shadowRT); r.clear(); r.render(this.shadowScene, this.camera); await breathe();
+      const all = this.scene.children, seen = all.map(o => o.visible); r.setRenderTarget(this.rtScene); r.clear();
+      for (const o of all) { all.forEach(q => { q.visible = q === o; }); r.setRenderTarget(this.rtScene); r.render(this.scene, this.camera); await breathe(); }
+      all.forEach((o, i) => { o.visible = seen[i]; }); done('first'); await breathe();
       this.ray.uDepth.value = this.rtScene.depthTexture; this.pass(this.volume, this.rtVol);
-      r.setRenderTarget(null); hidden.forEach((o, i) => { o.visible = false; o.geometry = was[i]; }); [this.boxes, this.houses].forEach(m => { m.shade.geometry = m.geometry; }); p.forEach(g => g.dispose()); dust.dispose(); this.shadowDirty = true; await this.space.warm();
+      r.setRenderTarget(null); hidden.forEach((o, i) => { o.visible = false; o.geometry = was[i]; }); [this.boxes, this.houses].forEach(m => { m.shade.geometry = m.geometry; }); p.forEach(g => g.dispose()); dust.dispose(); this.shadowDirty = true; await this.space.warm(); done('space');
     } catch (e) { console.warn('Warm-up:', e.message); }
   }
 
@@ -228,13 +224,26 @@ export class World {
     this.ray = ray;
   }
 
+  /** The polar mesh of the ground, made when a quality tier first needs it. */
+  grid(tier) {
+    if (this.grids[tier]) return this.grids[tier]; const [nr, na] = MESH[tier];
+    const grid = new Float32Array((nr + 1) * (na + 1) * 2), idx = new Uint32Array(nr * na * 6);
+    for (let i = 0, k = 0; i <= nr; i++) for (let j = 0; j <= na; j++) { grid[k++] = i / nr; grid[k++] = j / na; }
+    for (let i = 0, k = 0; i < nr; i++) for (let j = 0; j < na; j++) {
+      const a = i * (na + 1) + j, b = a + na + 1;
+      idx[k++] = a; idx[k++] = a + 1; idx[k++] = b; idx[k++] = a + 1; idx[k++] = b + 1; idx[k++] = b;
+    }
+    const g = new T.BufferGeometry();
+    g.setAttribute('aGrid', new T.BufferAttribute(grid, 2)); g.setIndex(new T.BufferAttribute(idx, 1)); g.userData = [nr, na];
+    return this.grids[tier] = g;
+  }
   resize() {
     const w = innerWidth, h = innerHeight, q = TIERS[this.tier], pr = Math.min(devicePixelRatio || 1, q.dpr) * this.scale;
     this.renderer.setPixelRatio(pr); this.renderer.setSize(w, h, false);
     this.rects = !this.split ? [[0, 0, w, h]] : w > h ? [[0, 0, w / 2 - 1, h], [w / 2 + 1, 0, w / 2 - 1, h]] : [[0, 232 + (h - 232) / 2 + 1, w, (h - 232) / 2 - 1], [0, 232, w, (h - 232) / 2 - 1]];
     const [vw, vh] = [this.vw, this.vh] = this.rects[0].slice(2), W = Math.max(2, Math.floor(vw * pr)), H = Math.max(2, Math.floor(vh * pr));
     this.camera.aspect = vw / vh; this.U.uAspect.value = vw / vh;
-    if (this.earth.geometry !== this.grids[q.mesh] || !this.cells.x) { this.earth.geometry = this.grids[q.mesh]; this.cells.set(...this.grids[q.mesh].userData); this.triangles = this.grids[q.mesh].index.count / 3; }
+    const g = this.grid(q.mesh); if (this.earth.geometry !== g || !this.cells.x) { this.earth.geometry = g; this.cells.set(...g.userData); this.triangles = g.index.count / 3; }
     this.volume.uniforms.uSteps.value = q.steps; this.ejecta.geometry.setDrawRange(0, Math.round(46000 * q.rocks)); this.makeShadow();
     if (this.W === W && this.H === H && this.builtTier === this.tier) return;
     this.W = W; this.H = H; this.builtTier = this.tier;
@@ -247,17 +256,21 @@ export class World {
     this.stars.material.uniforms.uDpr.value = pr;
   }
 
-  async loadGlobe(onStep) {
-    const U = this.U, r = this.renderer, put = (k, p) => p.then(t => { U[k].value = t; onStep?.(); });
+  /** Everything the globe and any later impact need, in one go. `done(name)` is called as each part arrives. */
+  async loadGlobe(done = () => {}) {
+    const U = this.U, r = this.renderer, float = this.float = r.extensions.has('OES_texture_float_linear'), Q = this.space.Q;
+    const get = (name, p, use) => p.then(v => { use(v); done(name); }), nice = (...a) => get(...a).catch(e => { console.warn(a[0], e.message); done(a[0]); });
+    const big = this.tier === 2 && !this.small && r.capabilities.maxTextureSize >= 8192;   // four times the memory, so only where there is plenty
     await Promise.all([
-      put('uDayG', loadImage(r, 'earth-4k.webp', { repeatX: true })),
-      put('uHG', loadHeights(r, 'earth.hgt', 1440, 720, 27.8, true)),
+      get('noise', work('noise2'), v => { U.uN.value = noiseTexture2D(v); }),
+      get('smoke', work('noise3'), v => { U.uVol.value = noiseTexture3D(v); }),
+      get('rock', work('sculpt', { name: 'rough', n: this.fine }), g => { const o = this.shapeOf('rough', g); if (!this.shapeName || this.shapeName === 'rough' || !this.rock.geometry.index) this.rock.geometry = o; }),
+      get('earth', loadImage(r, big ? 'earth-8k.webp' : 'earth-4k.webp', { repeatX: true, small: true }), v => { U.uDayG.value = v; }),
+      get('heights', work('heights', { path: 'earth.hgt', w: 1440, h: 720, cell: 27.8, wrap: true, float }), v => { U.uHG.value = heightTexture(v, true); }),
+      nice('night', loadImage(r, 'night.webp', { repeatX: true }), v => { U.uNightT.value = v; }),
+      nice('clouds', loadImage(r, 'clouds.webp', { srgb: false, repeatX: true }), v => { U.uClouds.value = v; }),
+      nice('moon', loadImage(r, 'moon.webp', { repeatX: true }), v => { Q.uMoon.value = v; }),
     ]);
-    U.uVol.value = noise3D(); onStep?.();
-    // Nice to have; the globe is usable before these land
-    put('uNightT', loadImage(r, 'night.webp', { repeatX: true })).catch(() => {});
-    put('uClouds', loadImage(r, 'clouds.webp', { srgb: false, repeatX: true })).catch(() => {});
-    if (!this.small && r.capabilities.maxTextureSize >= 8192) setTimeout(() => loadImage(r, 'earth-8k.webp', { repeatX: true }).then(t => { const o = U.uDayG.value; U.uDayG.value = t; o.dispose(); }).catch(() => {}), 2500);
   }
 
   /** A single-channel world map from plain numbers. */
@@ -287,10 +300,10 @@ export class World {
 
   async openPlace(loc) {
     const r = this.renderer, at = l => loc.levels.includes(l);
-    const [c0, h0, c1, h1, c2, h2, water, list, bridges] = await Promise.all([0, 1, 2].flatMap(l => [
-      at(l) ? loadImage(r, `loc/${loc.id}-${l}.webp`) : this.blank, at(l) ? loadHeights(r, `loc/${loc.id}-${l}.hgt`, 512, 512, HALF[l] / 256) : this.flat]).concat([
-      at(0) ? loadImage(r, `loc/${loc.id}-water.webp`, { srgb: false }) : this.blank, loc.city ? loadBuildings(`loc/${loc.id}.bld`) : null, loc.city ? loadJSON(`loc/${loc.id}-bridges.json`).catch(() => []) : []]));
-    const d = { loc, c: [c0, c1, c2], h: [h0, h1, h2], levels: loc.levels, water, list, bridges };
+    const [q, water, ...c] = await Promise.all([work('place', { id: loc.id, levels: loc.levels, city: !!loc.city, float: this.float, lat: loc.lat, lon: loc.lon }), at(0) ? loadImage(r, `loc/${loc.id}-water.webp`, { srgb: false }) : this.blank,
+      ...[0, 1, 2].map(l => at(l) ? loadImage(r, `loc/${loc.id}-${l}.webp`) : this.blank)]);
+    let list = null; const d = { loc, c, h: q.h.map(v => v ? heightTexture(v) : this.flat), levels: loc.levels, water, bridges: q.bridges, get list() { return list ??= q.raw ? footprints(q.raw) : null; }, set list(v) { list = v; } };
+    if (q.city) d.gpu = this.cityFrom(q.city);
     d.base = this.heightAt(d, 0, 0);
     if (loc.city) loadStreets(`loc/${loc.id}-streets.bin`).then(s => this.pave(d, s, 0, 0, 5)).catch(() => {});   // nice to have, so never waited for
     return d;
@@ -315,7 +328,7 @@ export class World {
     for (const [l, size, metres] of [[2, 1024, 3100], [1, 1024, 300], [0, this.tier ? 2048 : 1024, this.tier ? 15 : 30]]) {
       try {
         const q = await this.live.patch({ lat, lon, geo, half: HALF[l], size, metres, coarse, water: l === 0 });
-        d.c[l] = q.color; d.h[l] = heightTexture(r, this.deepen(q, lat, lon, 0, 0, HALF[l]), q.n, q.n, HALF[l] * 2 / q.n); if (q.water) d.water = q.water;
+        d.c[l] = q.color; d.h[l] = heightTexture(await work('sea', { km: this.deepen(q, lat, lon, 0, 0, HALF[l]), n: q.n, cell: HALF[l] * 2 / q.n, float: this.float })); if (q.water) d.water = q.water;
         d.levels.push(l); coarse = { texture: q.color, cx: 0, cz: 0, half: HALF[l] };
       } catch (e) { d.problem = e.message; if (l < 2) break; }
     }
@@ -343,17 +356,14 @@ export class World {
 
   /** Ground height in km at a local point, from the finest patch that covers it. */
   heightAt(d, x, z) {
-    const get = (t, cx, cz, half) => {
-      const { km, w } = t.userData, u = (0.5 + (x - cx) / (2 * half)) * w - 0.5, v = (0.5 + (z - cz) / (2 * half)) * w - 0.5, X = clamp(u | 0, 0, w - 2), Y = clamp(v | 0, 0, w - 2), a = clamp(u - X), b = clamp(v - Y), k = Y * w + X;
-      return mix(mix(km[k], km[k + 1], a), mix(km[k + w], km[k + w + 1], a), b);
-    };
-    const n = this.obs?.near; if (n && Math.max(Math.abs(x - n.x), Math.abs(z - n.z)) < 12) return get(n.h, n.x, n.z, 16);
-    for (const l of [0, 1, 2]) if (d.levels.includes(l) && Math.max(Math.abs(x), Math.abs(z)) < HALF[l] * 0.78) return get(d.h[l], 0, 0, HALF[l]);
-    return this.worldHeight(...toLatLon(d.loc.lat, d.loc.lon, x, z));
+    const n = this.obs?.near; if (n && Math.max(Math.abs(x - n.x), Math.abs(z - n.z)) < 12) return readPatch(n.h.userData, n.x, n.z, 16, x, z);
+    return groundAt(d.h.map(t => t.userData), d.levels, x, z) ?? this.worldHeight(...toLatLon(d.loc.lat, d.loc.lon, x, z));
   }
 
   cityGeometry(list, bridges, d) {
-    const { boxes, houses } = dress(list, bridges, (x, z) => this.heightAt(d, x, z));
+    return this.cityFrom(dress(list, bridges, (x, z) => this.heightAt(d, x, z), styleOf(d.loc.lat, d.loc.lon)));
+  }
+  cityFrom({ boxes, houses }) {
     return [[boxes, BOX], [houses, HOUSE]].map(([p, shape]) => {
       const g = new T.InstancedBufferGeometry();
       g.setAttribute('position', new T.BufferAttribute(shape.pos, 3)); g.setAttribute('normal', new T.BufferAttribute(shape.nor, 3)); g.setIndex(shape.ix);
@@ -362,7 +372,7 @@ export class World {
     });
   }
   setCity(d) {
-    if (d.list?.length && !d.gpu) d.gpu = this.cityGeometry(d.list, d.bridges, d);
+    if (!d.gpu && d.list?.length) d.gpu = this.cityGeometry(d.list, d.bridges, d);
     this.showCity(d.gpu);
   }
   showCity(gpu) {
@@ -374,7 +384,7 @@ export class World {
     const U = this.U, n = this.obs?.near; this.place = d;
     [U.uC0.value, U.uC1.value, U.uC2.value] = d.c; [U.uH0.value, U.uH1.value, U.uH2.value] = d.h; U.uWater.value = d.water; U.uP0.value.set(0, 0);
     if (n) { U.uC0.value = n.c; U.uH0.value = n.h; U.uWater.value = n.water; U.uP0.value.set(n.x, n.z); }
-    U.uBase.value = Math.max(0, d.base); this.bindStreets();
+    const st = styleOf(d.loc.lat, d.loc.lon); U.uTown.value.set(st.paint, st.sand); U.uBase.value = Math.max(0, d.base); this.bindStreets();
     this.levels = [0, 1, 2].map(l => d.levels.includes(l) || (l === 0 && n) ? 1 : 0);
   }
   usePlace(d) { this.bindPlace(d); this.patch = [0, 0, 0]; this.patchGoal = [...this.levels]; this.setCity(d); }
@@ -424,12 +434,7 @@ export class World {
     if (this.shapeName === name) return; this.shapeName = name;
     const use = g => { if (this.shapeName !== name || this.rock.geometry === g) return; this.rock.geometry = g; this.rock.rotation.y = 0.45; if (!this.falling && !this.fx) this.showRock = Math.min(this.showRock, 0.3); this.onShape?.(); };
     const known = this.shapes.get(name); if (known) { use(known); return; }
-    const n = this.small ? 72 : 128, here = () => use(this.shapes.get(name) ?? this.shapeOf(name, sculpt(name, n)));
-    try {
-      if (!this.sculptor) { this.sculptor = new Worker(new URL('./shape-worker.js', import.meta.url), { type: 'module' }); this.sculptor.onerror = () => { this.sculptor.broken = true; this.reshape?.(); }; }
-      if (this.sculptor.broken) { here(); return; }
-      this.reshape = here; this.sculptor.onmessage = e => { const g = this.shapes.get(e.data.name) ?? this.shapeOf(e.data.name, e.data); if (e.data.name === this.shapeName) { this.reshape = null; use(g); } }; this.sculptor.postMessage({ name, n });
-    } catch { here(); }
+    work('sculpt', { name, n: this.fine }).then(g => use(this.shapes.get(name) ?? this.shapeOf(name, g))).catch(e => console.warn('Shape:', e.message));
   }
   get reach() { return this.rock.geometry.userData.reach ?? 1.1; }
   /** Small studio pictures of rocks: [{ shape, material, tint }] in, one canvas each out.
@@ -437,7 +442,7 @@ export class World {
   async *portraits(list, size = 200) {
     const r = this.renderer, u = this.rock.material.uniforms, U = this.U, n = size * 2, rt = new T.WebGLRenderTarget(n, n, { type: T.FloatType, minFilter: T.NearestFilter, magFilter: T.NearestFilter }), cam = new T.PerspectiveCamera(20, 1, 0.1, 50), px = new Float32Array(n * n * 4), sun = V(-0.55, 0.62, 0.56).normalize();
     for (const q of list) {
-      const own = this.shapes.get(q.shape), g = own ?? this.shapeOf(q.shape, sculpt(q.shape, 44)); if (!own) this.shapes.delete(q.shape);
+      const own = this.shapes.get(q.shape), g = own ?? this.shapeOf(q.shape, await work('sculpt', { name: q.shape, n: 44 })); if (!own) this.shapes.delete(q.shape);
       const mesh = new T.Mesh(g, this.rock.material), scene = new T.Scene(); mesh.rotation.set(0.12, 0.45, 0.06); mesh.frustumCulled = false; scene.add(mesh); mesh.updateMatrixWorld(true);
       cam.position.set(0, 1.1, g.userData.reach * 6.4); cam.lookAt(0, 0, 0); cam.updateMatrixWorld(true);
       const keep = [u.uTintA.value.clone(), u.uTintB.value.clone(), u.uMetal.value, u.uIce.value, u.uHeat.value, U.uSun.value, u.uRot.value.clone(), r.getClearAlpha()];
@@ -469,13 +474,14 @@ export class World {
     const z = Object.fromEntries(sim.zones.map(q => [q.id, q.r / 1000]));
     const reach = Math.max(z.windows, z.collapse, cr * 3, 1), endT = clamp(Math.max(sim.shockArrival(Math.min(reach, 4500) * 1000) * 1.05, Tr * 2.6), 60, 14000);
     const frameR = Math.max(z.collapse * 1.25, z.flattened * 1.6, cr * 3.2, cav * 4, z.windows * 0.55, sim.burstHeight / 1000 * 0.6, 1.2);
-    this.farK = 0; this.fx = this.applyFx({ sim, rf, cr, cav, Tr, top, z, endT, frameR, Mt, Tc: sim.crater?.formation ?? 1, burst: sim.burstHeight / 1000, tb: 0.22 * rf ** 0.75 + 0.05, ...this.wreckage(sim, z, cr) });
+    this.farK = 0; this.fx = this.applyFx({ sim, scar: scar(sim.seed ?? 1, sim.input.angle), rf, cr, cav, Tr, top, z, endT, frameR, Mt, Tc: sim.crater?.formation ?? 1, burst: sim.burstHeight / 1000, tb: 0.22 * rf ** 0.75 + 0.05, ...this.wreckage(sim, z, cr) });
     return this.fx;
   }
   /** Point the shaders at one particular impact. */
   applyFx(f) {
     const { sim, cr, cav } = f, U = this.U;
     U.uZone.value = sim.zones.map(q => q.r / 1000); U.uIgnite.value = sim.ignition / 1000; U.uTrees.value = sim.treesDown / 1000; U.uComplex.value = sim.crater?.complex ? 1 : 0;
+    U.uSeed.value.set(...f.scar.seed); U.uForm.value.set(...f.scar.form); U.uBreach.value.set(...f.scar.breach, 0);
     const E = this.ejecta.material.uniforms, wet = sim.ocean;
     E.uRc.value = wet ? cav * 0.9 : cr; E.uTc.value = wet ? 0.8 * Math.sqrt(sim.cavity / 9.81) : f.Tc; E.uTint.value.set(...(wet ? [0.62, 0.7, 0.74, 0.12] : [0.13, 0.105, 0.085, 1]));
     this.volume.uniforms.uSmoke.value.set(...(wet ? [0.8, 0.82, 0.85] : [0.47, 0.41, 0.355]));
@@ -505,13 +511,43 @@ export class World {
     return { rubble: cloud(Math.round(16000 * k), from), puffs: cloud(Math.round(5000 * k), from), smoke: cloud(columns * 46, i => spots[i % columns]), smokeScale: scale };
   }
 
+  /** What kind of land this is: how wet, whether it is frozen, and where the sea would come into the crater. */
+  ground(cr) {
+    const { lat, lon } = this.place.loc, tiny = this.U.uDayG.value.userData?.tiny; let wet = Math.abs(lat) > 14 && Math.abs(lat) < 33 ? 0.35 : 0.8, frozen = Math.abs(lat) > 72, n = 0, R0 = 0, G0 = 0, B0 = 0;
+    if (tiny) {      // read it from the colour of the land on the world map
+      for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) { const x = ((Math.floor((lon + 180) / 360 * tiny.w) + i) % tiny.w + tiny.w) % tiny.w, y = clamp(Math.floor((90 - lat) / 180 * tiny.h) + j, 0, tiny.h - 1), k = (y * tiny.w + x) * 4, [a, b, c] = tiny.data.subarray(k, k + 3); if (c > a * 1.25 && c > b) continue; n++; R0 += a; G0 += b; B0 += c; }
+      if (n) { const l = (R0 * 0.3 + G0 * 0.6 + B0 * 0.1) / n; wet = 1 - step(0, 0.17, (R0 - G0) / n / (l + 1)); frozen = l > 185 && Math.abs(R0 - B0) / n < 26; }
+    }
+    let low = 1e3, sea = null; const d = this.place;
+    for (let i = 0; i < 48; i++) { const a = i / 48 * 6.283, ux = Math.cos(a), uz = Math.sin(a); low = Math.min(low, this.heightAt(d, ux * cr, uz * cr)); for (const q of [1, 1.15, 1.3]) { const h = this.heightAt(d, ux * cr * q, uz * cr * q); if (h < Math.min(-0.0005, sea?.h ?? 0)) sea = { h, x: ux, z: uz }; } }
+    return { wet: frozen ? 0.5 : wet, frozen, low, sea };
+  }
+  /** The land some time after the impact. `s` comes from chronicle(); null shows it as it was before. */
+  setAge(land, s) {
+    const f = this.fx, U = this.U, { cr, sim } = f, key = s ? `${s.erode.toFixed(3)} ${s.green.toFixed(2)} ${s.gone.toFixed(2)} ${sim.seed}` : 'before', dirty = this.shadowDirty || this.aged !== key; this.aged = key; this.setTime(f.endT, 1); this.farK = 0;
+    U.uFire.value = U.uMelt.value = U.uDust.value = U.uRings.value = 0; U.uReentry.value.set(0, 0); U.uFlashCol.value.set(0, 0, 0); this.volume.uniforms.uBound.value.w = 0; this.shadowDirty = dirty;
+    for (const m of [this.rubble, this.puffs, this.smoke, this.ejecta, this.dome]) m.visible = false;
+    if (!s) { U.uCr.value.w = 0; U.uShockR.value = 0; U.uLand.value.set(0, 0, 0, 0); U.uLake.value.set(-1e3, 0, land.wet, 0); return; }
+    U.uLand.value.set(s.erode, s.green, s.scorch, s.gone);
+    if (!cr) { U.uLake.value.set(-1e3, 0, land.wet, 0); return; }
+    if (land.sea) { U.uBreach.value.set(land.sea.x, land.sea.z, 1, 1); U.uLake.value.set(0, 1.95, land.wet, 0); return; }
+    const c = U.uCr.value, deep = c.y * (1 - 0.45 * s.erode), rim = c.z * (1 - 0.7 * s.erode), floor = U.uBase.value + rim - deep, brim = Math.min(U.uBase.value, land.low + rim * 0.4);
+    U.uLake.value.set(s.lake > 0.004 ? floor + s.lake * Math.max(0, brim - floor) : -1e3, 1.03, land.wet, land.frozen ? 1 - s.scorch : 0);
+  }
+  /** The same impact with another seed. */
+  reshape(seed) { const f = this.fx; f.scar = scar(seed, f.sim.input.angle); this.applyFx(f); this.shadowDirty = true; }
+  ageView() { const f = this.fx, port = this.camera.aspect < 0.9 ? 1.5 : 1; return { dist: f.cr ? f.cr * 6.4 * port : clamp(Math.max(f.z.collapse * 2.2, f.sim.treesDown / 1000 * 1.1), 1.5, 60) * port, el: 0.52, az: this.cam.az, y: this.U.uBase.value }; }
+
   clearImpact() {
     const U = this.U; if (this.fx && this.fx !== this.keep?.fx) for (const k of ['rubble', 'puffs', 'smoke']) this.fx[k].dispose();
     this.fx = null; this.rubble.visible = this.puffs.visible = this.smoke.visible = false; U.uPin.value.x = 0; U.uGust.value = U.uSear.value = 0; this.simTime = -1; this.sim = null;
-    U.uCr.value.set(0, 0, 0, 0); U.uShockR.value = 0; U.uFire.value = 0; U.uIgnite.value = 0; U.uMelt.value = 0; U.uEjecta.value = 0; U.uDust.value = 0;
+    U.uCr.value.set(0, 0, 0, 0); U.uShockR.value = 0; U.uFire.value = 0; U.uIgnite.value = 0; U.uMelt.value = 0; U.uEjecta.value = 0; U.uDust.value = 0; this.young();
     U.uWave.value.set(0, 0, 1, 1); U.uCav.value.set(0, 0); U.uReentry.value.set(0, 0); U.uFlashCol.value.set(0, 0, 0); U.uRings.value = 0;
     this.volume.uniforms.uBound.value.w = 0; this.ejecta.visible = this.dome.visible = this.trail.visible = false; this.flash = 0; this.shadowDirty = true;
   }
+
+  /** Back to the first hours. */
+  young() { const U = this.U; if (this.aged) this.shadowDirty = true; this.aged = false; U.uLand.value.set(0, 0, 0, 0); U.uLake.value.set(-1e3, 0, 0.6, 0); if (this.fx) U.uBreach.value.set(...this.fx.scar.breach, 0); }
 
   /** Put the whole world in its state `t` seconds after impact. Pure function of t, so it can be scrubbed. */
   setTime(t, u) {
@@ -640,12 +676,12 @@ export class World {
   /** Fetch what someone at local (x, z) km would see around them. */
   async scout(x, z) {
     const d = this.place, { lat, lon } = d.loc, km = Math.hypot(x, z), o = { x, z, km, near: null, list: d.list ?? [], bridges: d.bridges ?? [] };
-    const covered = d.levels.includes(0) && km < 10, geo = new T.Matrix3().setFromMatrix4(new T.Matrix4().makeRotationFromQuaternion(this.geo)), have = d.list?.length ? 3.2 : -1;
+    const covered = d.levels.includes(0) && km < 10, geo = new T.Matrix3().setFromMatrix4(new T.Matrix4().makeRotationFromQuaternion(this.geo)), have = d.gpu ? 3.2 : -1;
     const lv = km < 110 && d.levels.includes(1) ? 1 : d.levels.includes(2) ? 2 : -1;
     const [patch, city] = await Promise.all([
       covered ? null : this.live.patch({ lat, lon, geo, cx: x, cz: z, half: 16, size: this.tier ? 2048 : 1024, metres: this.tier ? 15 : 30, water: true, coarse: lv < 0 ? null : { texture: d.c[lv], cx: 0, cz: 0, half: HALF[lv] } }).catch(e => { o.problem = e.message; return null; }),
       km < have - 1.2 ? null : this.live.city({ lat0: lat, lon0: lon, cx: x, cz: z, reach: 2.6, cap: 26000 }).catch(() => null)]);
-    if (patch) o.near = { x, z, c: patch.color, h: heightTexture(this.renderer, this.deepen(patch, lat, lon, x, z, 16), patch.n, patch.n, 32 / patch.n), water: patch.water ?? this.blank };
+    if (patch) o.near = { x, z, c: patch.color, h: heightTexture(await work('sea', { km: this.deepen(patch, lat, lon, x, z, 16), n: patch.n, cell: 32 / patch.n, float: this.float })), water: patch.water ?? this.blank };
     if (city) await this.pave(o, city.streets, x, z, 3.2);
     if (city) { o.list = o.list.concat(city.buildings.filter(b => Math.hypot(b.x, b.z) > have)); o.bridges = o.bridges.concat(city.bridges.filter(b => Math.hypot(...b.line[0]) > have)); }
     // Stand on a roof with a view if there is one, otherwise on open ground
@@ -694,7 +730,7 @@ export class World {
   snapshot() { return { place: this.place, geo: this.geo.clone(), fx: this.fx }; }
   enterSplit(a, b) {
     this.leaveStreet(); const end = Math.max(a.fx.endT, b.fx.endT); this.split = [a, b];
-    for (const s of this.split) { s.fx.ownEnd ??= s.fx.endT; s.fx.endT = end; s.shadow = this.newShadow(2048); s.dirty = true; if (s.place.list?.length && !s.place.gpu) this.setCity(s.place); }
+    for (const s of this.split) { s.fx.ownEnd ??= s.fx.endT; s.fx.endT = end; s.shadow = this.newShadow(2048); s.dirty = true; if (!s.place.gpu && s.place.list?.length) this.setCity(s.place); }
     this.resize(); this.cam.az = 0.62; this.U.uPin.value.x = 0;
   }
   leaveSplit() {
@@ -799,8 +835,8 @@ export class World {
     for (const m of [this.boxes, this.houses]) { m.visible = m.shade.visible = this.hasCity && close && m.geometry.userData.n > 0; if (m.visible) m.geometry.instanceCount = Math.ceil(m.geometry.userData.n * share); }
     this.trees.visible = this.trees.shade.visible = this.patch[0] > 0.02 && (o || cam.dist < 26); if (this.trees.visible) this.trees.geometry.instanceCount = Math.round(44000 * q.trees * (o ? 1 : mix(1, 0.4, step(5, 26, cam.dist))));
 
-    this.cars.visible = !!this.traffic.n && close && !this.split && U.uStC.value.w > 0.5;
-    if (this.cars.visible) { this.traffic.step(this.reduced ? 0 : dt, !(this.fx && this.simTime >= 0)); this.carPos.needsUpdate = true; this.cars.geometry.instanceCount = this.traffic.n; this.cars.material.uniforms.uCarOn.value.y = this.fx && this.simTime >= 0 ? 0.7 : 1; }
+    this.cars.visible = !!this.traffic.n && !this.aged && close && !this.split && U.uStC.value.w > 0.5;
+    if (this.cars.visible) { this.traffic.step(this.reduced ? 0 : dt, !(this.fx && this.simTime >= 0)); this.carPos.clearUpdateRanges(); if (this.traffic.fresh) this.traffic.fresh = false; else this.carPos.addUpdateRange(0, this.traffic.n * 4); this.carPos.needsUpdate = true; this.cars.geometry.instanceCount = this.traffic.all; this.cars.material.uniforms.uCarOn.value.y = this.fx && this.simTime >= 0 ? 0.7 : 1; }
 
     // Camera
     const far = this.far, pivot = V(0, mix(cam.y + (this.split ? U.uBase.value : 0), -R, far), 0), cosE = Math.cos(cam.el);
@@ -857,7 +893,10 @@ export class World {
   draw(side) {
     const r = this.renderer, c = this.camera, U = this.U, o = this.obs, C = o ? o.at : V(0, U.uBase.value, 0);
     U.uShadowM.value.multiplyMatrices(this.shadowBase, new T.Matrix4().makeTranslation(-C.x, -C.y, -C.z));
-    if (U.uShadowOn.value && this.shadowDirty) {
+    // While the city falls its shadows change all the time. From far away a few updates a second look the same.
+    const now = performance.now(), wait = o || this.split || !this.fx ? 0 : clamp((this.cam.dist - 4) * 12, 0, 200);
+    if (U.uShadowOn.value && this.shadowDirty && now - (this.shaded ?? 0) >= wait) {
+      this.shaded = now;
       r.setRenderTarget(this.split?.[side].shadow ?? this.shadowRT); r.clear(); r.render(this.shadowScene, c); this.shadowDirty = false;
     }
     r.setRenderTarget(this.rtScene); r.setClearColor(0x000000, 1); r.clear(); r.render(this.scene, c);
