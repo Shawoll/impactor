@@ -53,6 +53,7 @@ void main(){
   if (uKey > 0.0) { vec3 d = abs(c.rgb * 255.0 - vec3(148.0, 166.0, 180.0)); c = vec4(vec3(1.0 - smoothstep(12.0, 20.0, max(d.r, max(d.g, d.b)))), 1.0); }
   o = vec4(c.rgb, 1.0);
 }`;
+const COPY = 'precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uMap; void main(){ o = texture(uMap, vUv); }';
 // Low-frequency colour of the coarser picture, high-frequency detail of the finer one
 const MATCH = COMMON + /* glsl */`
 uniform sampler2D uFine, uCoarse; uniform vec4 uCoarseArea; uniform float uLod, uGlobal, uRefLod;
@@ -77,7 +78,15 @@ export class Live {
     const mesh = new T.Mesh(tri, m); mesh.frustumCulled = false; const s = new T.Scene(); s.add(mesh);
     this.r.setRenderTarget(rt); this.r.render(s, new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)); this.r.setRenderTarget(null); m.dispose();
     const free = rt.texture.dispose.bind(rt.texture); rt.texture.dispose = () => { free(); rt.dispose(); };
-    return rt.texture;
+    rt.texture.userData.rt = rt; return rt.texture;
+  }
+
+  /** The water map as one value per height, 1 for water, or null: nice to have, so hardly waited for. */
+  async wetCells(map, n) {
+    const t = this.bake(COPY, { uMap: { value: map } }, n, false), px = new Uint8Array(n * n * 4), out = new Uint8Array(n * n);
+    try { await Promise.race([this.r.readRenderTargetPixelsAsync(t.userData.rt, 0, 0, n, n, px), new Promise((_, no) => setTimeout(no, 3000, new Error('Too slow')))]); } catch { return null; } finally { t.dispose(); }
+    for (let i = 0; i < out.length; i++) out[i] = px[i * 4] > 127 ? 1 : 0;
+    return out;
   }
 
   /** One square patch. `geo` is the target's frame; (cx, cz) its centre in local km. `coarse` is the patch to match, or null for the globe. */
@@ -93,7 +102,7 @@ export class Live {
     };
     const [raw, wet, h] = await Promise.all([project('s2cloudless_3857', zoomFor(la, metres, 13), false), water ? project('terrain-light_3857', zoomFor(la, 24, 13), true).catch(() => null) : null, this.heights({ lat, lon, cx, cz, half })]);
     const color = this.bake(MATCH, { ...area, uFine: u(raw), uCoarse: u(coarse?.texture ?? this.day()), uCoarseArea: u(new T.Vector4(coarse?.cx ?? 0, coarse?.cz ?? 0, coarse?.half ?? 1, 0)), uLod: u(Math.log2(size / 14)), uGlobal: u(coarse ? 0 : 1), uRefLod: u(coarse ? 5 : 2.5) }, size, true);
-    raw.dispose(); return { color, water: wet, ...h };
+    raw.dispose(); return { color, water: wet, wet: wet ? await this.wetCells(wet, h.n) : null, ...h };
   }
 
   async heights({ lat, lon, cx, cz, half }, n = 512) {

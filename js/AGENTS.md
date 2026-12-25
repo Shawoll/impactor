@@ -16,7 +16,7 @@ Architecture of the app, for coding agents. Commands, project rules and how to r
 - World units are kilometres, y is up, ground zero is the origin. Physics is in metres and seconds: convert once, in `prepare` and `applyFx`. `space.js` has its own scale, thousands of kilometres.
 - The ground is a flat plane around the target that the shader bends onto the globe. `onSphere` in `scene.js` repeats that mapping for JavaScript; keep the two equal. In shaders use `fineSin` for such small angles: the built-in `sin` is off by up to half a metre on the ground, differently in each browser.
 - Three imagery and height patches of 32, 320 and 3200 km lie over the global map (`uC0..2`, `uH0..2`, opacity in `uPatch`). `heightData` passes every 32 km patch, bundled or live, through `mend` in `relief.js`. After changing a limit there, compare all listed places before and after: Sugarloaf, the Palisades and the hills of Bratislava must not change.
-- Water on the map below `uTide` is drawn as sea at height 0, other water at the height of the land. `heightData` sets it (`tide`), and switches it off where nothing lies at sea level, or a river near that height breaks into patches.
+- Water on the map below `uTide` is drawn as sea at height 0, other water at the height of the land. `heightData` sets it (`tide`), and switches it off where nothing lies at sea level, or a river near that height breaks into patches. Where there is sea, `calm` first lays all water joined to it flat at 0; it needs the water map as cells (`wet`), read from the file for listed places and back from the graphics card (`wetCells` in `live.js`) for live ones.
 
 ## Time
 

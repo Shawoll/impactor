@@ -1,6 +1,6 @@
 // Everything that turns files into numbers. No graphics here, so it runs in a background thread as well as on the page.
 import { dress, styleOf } from './city.js';
-import { mend, settle, coastal } from './relief.js';
+import { mend, calm, settle, coastal } from './relief.js';
 
 const BASE = new URL('../assets/', import.meta.url);
 
@@ -33,21 +33,28 @@ export function half(v) {
   f32[0] = v; const x = u32[0], s = x >> 16 & 0x8000, e = (x >> 23 & 255) - 112, m = x >> 13 & 0x3ff;
   return e >= 31 ? s | 0x7bff : e > 0 ? s | e << 10 | m : e < -10 ? s : s | (m | 0x400) >> 1 - e;
 }
-/** Elevation (km) and distance to the sea (km), interleaved for the graphics card. `cell` is the grid spacing in km. tide: up to which height (km) mapped water belongs to the sea; none where no part of the map lies at sea level. */
-export function heightData(km, w, h, cell, wrap, float) {
-  if (!wrap && cell < 0.1) mend(km, w);
+/** Elevation (km) and distance to the sea (km), interleaved for the graphics card. `cell` is the grid spacing in km. tide: up to which height (km) mapped water belongs to the sea; none where no part of the map lies at sea level. wet: which cells are water, if known. */
+export function heightData(km, w, h, cell, wrap, float, wet) {
+  if (!wrap && cell < 0.1) { mend(km, w); if (wet) calm(km, w, wet); }
   const n = w * h, sea = coastDistance(km, w, h, cell, wrap), tex = float ? new Float32Array(n * 2) : new Uint16Array(n * 2);
   if (float) for (let i = 0; i < n; i++) { tex[i * 2] = km[i]; tex[i * 2 + 1] = sea[i]; } else for (let i = 0; i < n; i++) { tex[i * 2] = half(km[i]); tex[i * 2 + 1] = half(sea[i]); }
   return { km, w, h, tex, tide: coastal(km) ? 0.012 : -1 };
 }
 /** Delta-coded int16 metres. */
-export async function heights({ path, w, h, cell, wrap = false, float }) {
-  const b = await gunzip(path), n = w * h, km = new Float32Array(n);
+export async function heights({ path, w, h, cell, wrap = false, float, water }) {
+  const [b, wet] = await Promise.all([gunzip(path), water ? wetCells(water, w).catch(() => null) : null]), n = w * h, km = new Float32Array(n);
   for (let y = 0, i = 0; y < h; y++) {
     let v = y ? Math.round(km[i - w] * 1000) : 0;
     for (let x = 0; x < w; x++, i++) { v = (v + ((b[i] | b[n + i] << 8) << 16 >> 16)) << 16 >> 16; km[i] = v / 1000; }
   }
-  return heightData(km, w, h, cell, wrap, float);
+  return heightData(km, w, h, cell, wrap, float, wet);
+}
+
+/** A water map as one value per height: 1 for water. Null in browsers that cannot unpack pictures here. */
+async function wetCells(path, n) {
+  const p = await picture({ path }); if (!p) return null;
+  const k = p.w / n, out = new Uint8Array(n * n); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) out[y * n + x] = p.data[(Math.floor((y + 0.5) * k) * p.w + Math.floor((x + 0.5) * k)) * 4] > 127 ? 1 : 0;
+  return out;
 }
 
 /** A picture as plain bytes. Unpacking it in the background spares the page a long stall when it goes to the graphics card. */
@@ -83,7 +90,7 @@ export function footprints(b) {
 /** Terrain and buildings of a bundled place, ready for the graphics card. */
 export async function place({ id, levels, city, float, lat, lon }) {
   const [raw, bridges, ...h] = await Promise.all([city ? gunzip(`loc/${id}.bld`) : null, city ? get(`loc/${id}-bridges.json`).then(r => r.json()).catch(() => []) : [],
-    ...[0, 1, 2].map(l => levels.includes(l) ? heights({ path: `loc/${id}-${l}.hgt`, w: 512, h: 512, cell: HALF[l] / 256, float }) : null)]);
+    ...[0, 1, 2].map(l => levels.includes(l) ? heights({ path: `loc/${id}-${l}.hgt`, w: 512, h: 512, cell: HALF[l] / 256, float, water: l === 0 ? `loc/${id}-water.webp` : null }) : null)]);
   const list = raw ? footprints(raw) : null; if (list && h[0] && settle(h[0].km, h[0].w, HALF[0] / 256, list)) { const { km, tex } = h[0]; for (let i = 0; i < km.length; i++) tex[i * 2] = float ? km[i] : half(km[i]); }
   return { h, raw, bridges, city: raw ? dress(list, bridges, (x, z) => groundAt(h, levels, x, z) ?? 0, styleOf(lat, lon)) : null };
 }

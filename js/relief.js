@@ -1,5 +1,5 @@
 // Repairs to the fine height maps, which cover 32 km with a height every 62 m. Runs in a background thread: no three.js, no DOM.
-// The source has three faults: ripples of up to 300 m along river banks and quays, deep pits in rivers, and tall buildings measured as hills.
+// The source has four faults: ripples of up to 300 m along river banks and quays, deep pits in rivers, sloping water, and tall buildings measured as hills.
 
 /** Calls f for every cell within r of cell i, the outermost row left out. */
 const near = (n, i, r, f) => { const x = i % n, y = i / n | 0; for (let b = Math.max(1, y - r); b <= Math.min(n - 2, y + r); b++) for (let a = Math.max(1, x - r); a <= Math.min(n - 2, x + r); a++) f(b * n + a); };
@@ -41,6 +41,14 @@ export function mend(km, n) {
   }
   if (any) patchOver(km, n, bad, sea);
   sea.forEach((i, k) => { km[i] = depth[k]; });
+}
+
+/** Lays water that is joined to the sea flat at height 0, in place. wet: 1 for every cell the map shows as water. Beyond REACH cells from water at sea level a river keeps its own height. */
+export function calm(km, n, wet) {
+  if (!coastal(km)) return;
+  const REACH = 20, far = new Uint8Array(km.length).fill(255), list = [];
+  for (let i = 0; i < km.length; i++) if (wet[i] && km[i] < 0.001) { let c = 0; near(n, i, 1, j => { if (wet[j] && km[j] < 0.001) c++; }); if (c > 3) { far[i] = 0; list.push(i); } }      // a single low cell may be an error
+  for (let q = 0; q < list.length; q++) { const i = list[q]; if (far[i] < REACH) near(n, i, 1, j => { if (wet[j] && far[j] === 255) { far[j] = far[i] + 1; list.push(j); } }); if (km[i] > 0) km[i] = 0; }
 }
 
 /** Lowers the hills that tall buildings left in a flat city, in place. cell: km between heights, list: buildings measured from the middle. Returns whether anything changed. */

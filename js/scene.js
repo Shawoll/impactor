@@ -379,7 +379,7 @@ export class World {
     for (const [l, size, metres] of [[2, 1024, 3100], [1, 1024, 300], [0, this.tier ? 2048 : 1024, this.tier ? 15 : 30]]) {
       try {
         const q = await this.live.patch({ lat, lon, geo, half: HALF[l], size, metres, coarse, water: l === 0 });
-        d.c[l] = q.color; d.h[l] = heightTexture(await work('sea', { km: this.deepen(q, lat, lon, 0, 0, HALF[l]), n: q.n, cell: HALF[l] * 2 / q.n, float: this.float })); if (q.water) d.water = q.water;
+        d.c[l] = q.color; d.h[l] = heightTexture(await work('sea', { km: this.deepen(q, lat, lon, 0, 0, HALF[l]), n: q.n, cell: HALF[l] * 2 / q.n, float: this.float, wet: q.wet })); if (q.water) d.water = q.water;
         d.levels.unshift(l); coarse = { texture: q.color, cx: 0, cz: 0, half: HALF[l] };
       } catch (e) { d.problem = e.message; if (l < 2) break; }
     }
@@ -772,7 +772,7 @@ export class World {
     const [patch, city] = await Promise.all([
       covered ? null : this.live.patch({ lat, lon, geo, cx: X, cz: Z, half: 16, size: this.tier ? 2048 : 1024, metres: this.tier ? 15 : 30, water: true, coarse: lv < 0 ? null : { texture: d.c[lv], cx: 0, cz: 0, half: HALF[lv] } }).catch(e => { o.problem = e.message; return null; }),
       known(x, z, 2.4) ? null : this.live.city({ lat0: lat, lon0: lon, cx: X, cz: Z, reach: 2.6, cap: 26000 }).then(c => sx || sz ? { ...c, buildings: c.buildings.map(b => ({ ...b, x: b.x - sx, z: b.z - sz })), bridges: c.bridges.map(b => ({ ...b, line: b.line.map(p => [p[0] - sx, p[1] - sz]) })) } : c).catch(() => null)]);
-    if (patch) o.near = { x, z, c: patch.color, h: heightTexture(await work('sea', { km: this.deepen(patch, lat, lon, X, Z, 16), n: patch.n, cell: 32 / patch.n, float: this.float })), water: patch.water ?? this.blank };
+    if (patch) o.near = { x, z, c: patch.color, h: heightTexture(await work('sea', { km: this.deepen(patch, lat, lon, X, Z, 16), n: patch.n, cell: 32 / patch.n, float: this.float, wet: patch.wet })), water: patch.water ?? this.blank };
     if (city) await this.pave(o, city.streets, x, z, 3.2);
     if (city) { o.list = o.list.concat(city.buildings.filter(b => !known(b.x, b.z))); o.bridges = o.bridges.concat(unknown(city.bridges.filter(b => !known(...b.line[0])), o.bridges)); }
     o.list = spared(o.list.map(b => sx || sz ? { ...b, x: b.x + sx, z: b.z + sz } : b), home.loc).map(b => sx || sz ? { ...b, x: b.x - sx, z: b.z - sz } : b);

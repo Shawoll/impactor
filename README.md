@@ -48,7 +48,7 @@ Push this folder to a repository, then choose **Settings > Pages > Deploy from a
 | `js/objects.js` | The real asteroids and comets: figures, descriptions and colours |
 | `js/loader.js` | The loading screen and its milestones |
 | `js/decode.js`, `js/work.js` | Unpack elevation, pictures, buildings and noise in a few background threads |
-| `js/relief.js` | Repairs to the height maps: false needles along river banks, pits in rivers, and tall buildings that were measured as hills (the last only in the listed cities) |
+| `js/relief.js` | Repairs to the height maps: false needles along river banks, pits in rivers, sloping bays and lagoons, and tall buildings that were measured as hills (the last only in the listed cities) |
 | `js/shapes.js` | Sculpt each rock from its published proportions |
 | `js/scene.js` | Rendering, cameras, the timed impact sequence, the ground view and the split screen |
 | `js/live.js` | Turns live map tiles into patches the renderer can use |
