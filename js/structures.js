@@ -131,7 +131,7 @@ function bridgesInto(m, list, ground, marks, decks) {
         m.paint(0.37, 0.36, 0.34, kind); let was = -1; const w = Math.hypot(q[0] - p[0], q[1] - p[1]);
         for (const r of rows) { m.at(r.x, r.z, r.g, 0.02, luck); const nx = -r.v, nz = r.u, put = e => m.vert([r.x + nx * e[0] * r.k, r.y - r.g + e[1], r.z + nz * e[0] * r.k], [nx * o[0], o[1], nz * o[0]], e[0] - (hr - hl) / 2, r.s, w), i = put(p); put(q); if (was >= 0) m.ix.push(was, was + 1, i + 1, was, i + 1, i); was = i; }
       }
-      if (!c.rail) {      // for the traffic. Of two carriageways side by side the right one leads forwards, the left one back
+      if (!c.rail) {      // for the traffic. Of two carriageways side by side the right one leads forwards, the left one back; traffic.js turns that round where they drive on the left
         let way = 0; for (const o of L.all) if (o !== c && !o.rail && o.len > c.len * 0.5 && o.wide > c.wide * 0.7) { const b = beside(o, mid[0], mid[1]), k = b.off * (b.u * mid[2] + b.v * mid[3] > 0 ? -1 : 1); if (b.past < 0.01 && Math.abs(k) > 0.0015) way -= Math.sign(k); }
         decks.push({ kind: c.kind, way: Math.sign(way), left: hl, right: hr, luck, rows: Float32Array.from(rows.flatMap(r => { const s = c === L ? r.s : beside(L, r.x, r.z).s; return [r.x, r.z, r.s, r.g, r.y - r.g, -r.v * r.k, r.u * r.k, L.river && s > L.run[0] && s < L.run[1] ? 1 : 0]; })) });
       }

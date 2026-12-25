@@ -51,6 +51,19 @@ export function calm(km, n, wet) {
   for (let q = 0; q < list.length; q++) { const i = list[q]; if (far[i] < REACH) near(n, i, 1, j => { if (wet[j] && far[j] === 255) { far[j] = far[i] + 1; list.push(j); } }); if (km[i] > 0) km[i] = 0; }
 }
 
+/** The highest (sign 1) or lowest (-1) height within r cells, for a piece of map w by h. */
+function spread(src, w, h, r, sign) { let a = src; for (const [d, len] of [[1, w], [w, h]]) { const o = new Float32Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const p = d === 1 ? x : y, i = y * w + x; let v = -1e9; for (let k = Math.max(0, p - r); k <= Math.min(len - 1, p + r); k++) v = Math.max(v, a[i + (k - p) * d] * sign); o[i] = v * sign; } a = o; } return a; }
+
+/** Is this a flat city? Looks only at the land without tall buildings within 6 km of the middle. In a hilly one a hill under towers may be real: share of land on small hills is 0-3 % in Chicago, London, Dubai and Shanghai, 10-43 % in Seattle, San Francisco, Sydney and Hong Kong. */
+export function flat(km, n, cell, list) {
+  const R = Math.min(n >> 1, Math.round(6 / cell)), w = 2 * R, o = (n >> 1) - R, land = new Float32Array(w * w), built = new Uint8Array(w * w); let all = 0, hills = 0;
+  for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) land[y * w + x] = km[(y + o) * n + x + o];
+  for (const b of list) if (b.h > 0.03) { const x = Math.round(b.x / cell + R - 0.5), y = Math.round(b.z / cell + R - 0.5); if (x > 2 && y > 2 && x < w - 3 && y < w - 3) near(w, y * w + x, 3, j => { built[j] = 1; }); }
+  const bare = spread(spread(land, w, w, 4, -1), w, w, 4, 1);
+  for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) { const i = y * w + x; if (built[i] || land[i] < 0.0008 || Math.hypot(x - R + 0.5, y - R + 0.5) > R) continue; all++; if (land[i] - bare[i] > 0.012) hills++; }
+  return all > 200 && hills / all < 0.05;
+}
+
 /** Lowers the hills that tall buildings left in a flat city, in place. cell: km between heights, list: buildings measured from the middle. Returns whether anything changed. */
 export function settle(km, n, cell, list) {
   const tall = new Float32Array(km.length); let x0 = n, x1 = -1, y0 = n, y1 = -1;
@@ -60,8 +73,7 @@ export function settle(km, n, cell, list) {
   }
   if (x1 < 0) return false;
   x0 = Math.max(0, x0 - 18); y0 = Math.max(0, y0 - 18); const w = Math.min(n, x1 + 19) - x0, h = Math.min(n, y1 + 19) - y0, land = new Float32Array(w * h), at = (x, y) => (y + y0) * n + x + x0; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) land[y * w + x] = km[at(x, y)];
-  /** The highest (sign 1) or lowest (-1) height within r cells. */
-  const reach = (src, r, sign) => { let a = src; for (const [d, len] of [[1, w], [w, h]]) { const o = new Float32Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const p = d === 1 ? x : y, i = y * w + x; let v = -1e9; for (let k = Math.max(0, p - r); k <= Math.min(len - 1, p + r); k++) v = Math.max(v, a[i + (k - p) * d] * sign); o[i] = v * sign; } a = o; } return a; };
+  const reach = (src, r, sign) => spread(src, w, h, r, sign);
   const bare = reach(reach(land, 4, -1), 4, 1), hi = reach(bare, 6, 1), lo = reach(bare, 6, -1), part = new Float32Array(w * h); let changed = false;      // bare: the land without anything narrower than half a kilometre
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x, b = tall[at(x, y)]; if (b && land[i] - bare[i] < b * 0.5) part[i] = Math.min(1, Math.max(0, (0.05 - hi[i] + lo[i]) / 0.02)); }      // higher than half the building: a real hill
   for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x, over = land[i] - bare[i] - 0.003; if (over <= 0) continue; let s = 0; for (let b = -1; b < 2; b++) for (let a = -1; a < 2; a++) s += part[i + b * w + a]; if (s) { km[at(x, y)] -= over * s / 9; changed = true; } }

@@ -56,6 +56,9 @@ export function search(text, max = 7) {
   }
   return a.concat(b).slice(0, max);
 }
+// Countries and territories that drive on the left
+const LEFT = new Set(('GB IE IM JE GG MT CY JP HK MO TH MY SG BN ID TL IN PK BD LK NP BT MV ZA NA BW ZW ZM MW MZ TZ KE UG LS SZ MU SC SH AU NZ FJ PG SB TO WS TV KI NR CK NU NF TK PN CX CC '
+  + 'JM TT BB BS GY SR AG DM GD KN LC VC AI BM KY FK MS TC VG VI GS').split(' '));
 /** Big towns, for the tsunami's list of coasts. */
 export const bigTowns = min => (cities ?? []).filter(c => c.k >= min);
 /** The town that best explains where a point is, with distance and direction. */
@@ -65,3 +68,5 @@ export function nearest(lat, lon) {
   if (best) best.way = t(compass(...toLocal(best.lat, best.lon, lat, lon)));
   return best;
 }
+/** Do they drive on the left here? The town that explains the place decides, so it can be wrong right at a border. Undefined while the towns are not loaded. */
+export const leftAt = (lat, lon) => cities ? LEFT.has(nearest(lat, lon)?.cc) : undefined;

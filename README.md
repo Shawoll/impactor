@@ -48,20 +48,20 @@ Push this folder to a repository, then choose **Settings > Pages > Deploy from a
 | `js/objects.js` | The real asteroids and comets: figures, descriptions and colours |
 | `js/loader.js` | The loading screen and its milestones |
 | `js/decode.js`, `js/work.js` | Unpack elevation, pictures, buildings and noise in a few background threads |
-| `js/relief.js` | Repairs to the height maps: false needles along river banks, pits in rivers, sloping bays and lagoons, and tall buildings that were measured as hills (the last only in the listed cities) |
+| `js/relief.js` | Repairs to the height maps: false needles along river banks, pits in rivers, sloping bays and lagoons, and tall buildings that were measured as hills (the last only in the listed cities and in others on flat ground) |
 | `js/shapes.js` | Sculpt each rock from its published proportions |
 | `js/scene.js` | Rendering, cameras, the timed impact sequence, the ground view and the split screen |
 | `js/live.js` | Turns live map tiles into patches the renderer can use |
 | `js/city-worker.js`, `js/mvt.js` | Fetch and unpack OpenStreetMap buildings and streets, and draw the street map, off the main thread |
 | `js/city.js` | Setbacks, roofs, courtyards, and gabled houses, by regional building style; balconies and cornices near someone on the ground (footprints are real, façades invented) |
 | `js/cars.js` | The shapes of cars near someone on the ground (invented) |
-| `js/traffic.js` | Cars on the real streets and bridges, moving and parked (decorative: their number, lanes and speed are invented) |
+| `js/traffic.js` | Cars on the real streets and bridges, moving and parked (decorative: their number, lanes and speed are invented). Which side they drive on is real: read from the map, or taken from the country where the map doesn't tell |
 | `js/structures.js` | Bridges and landmarks as one mesh: decks, piers, suspension bridges (courses are real; heights, piers and towers are guessed) |
 | `js/landmarks.js` | Landmarks with a shape of their own. New York: the Empire State, Chrysler and Flatiron buildings, One World Trade Center, the Statue of Liberty, the Brooklyn Bridge, One Vanderbilt and the slim towers by Central Park. Tokyo: Tokyo Tower, the Skytree, the Rainbow Bridge. Rio de Janeiro: Christ the Redeemer (on the summit as the height map has it, some 170 m from the real spot), the Sugarloaf cable car, the cathedral, the Maracanã. Cairo: the Cairo Tower, the Mosque of Muhammad Ali, the pyramids of Giza and the Sphinx. Bratislava: the castle, the UFO bridge, the Apollo and Old bridges, St Martin’s, Michael’s Gate, the Blue Church, Slovak Radio, the Kamzík tower (plans and heights from OpenStreetMap; windows, colours and details simplified) |
 | `js/ruins.js` | What is left of a building close by: broken walls, a heap of rubble, slabs and beams (which buildings fall follows the pressure, how they break is invented) |
 | `js/trees.js` | The trees near someone on the ground: trunk, branches and leaves (invented shapes) |
 | `js/land.js` | The land after an impact: the one-off shape of each scar, and what changes over fifty thousand years |
-| `js/people.js` | Population around any point, town search |
+| `js/people.js` | Population around any point, town search, countries that drive on the left |
 | `js/sound.js`, `js/media.js` | Synthesised sound; pictures and video |
 | `js/stories.js` | The four historic impacts |
 | `js/voyage.js` | The trips into space: arrival, orbits, rescue, and the years after |

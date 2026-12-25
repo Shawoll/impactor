@@ -1,6 +1,6 @@
 // Everything that turns files into numbers. No graphics here, so it runs in a background thread as well as on the page.
 import { dress, styleOf } from './city.js';
-import { mend, calm, settle, coastal } from './relief.js';
+import { mend, calm, flat, settle, coastal } from './relief.js';
 
 const BASE = new URL('../assets/', import.meta.url);
 
@@ -87,11 +87,18 @@ export function footprints(b) {
     w: b[4 + n * 6 + i] / 1000, d: b[4 + n * 7 + i] / 1000, a: -b[4 + n * 8 + i] / 255 * Math.PI / 2 };
   return out;
 }
+/** Takes the hills that tall buildings left out of a height patch (km and tex), in place. careful: only in a flat city, for places nobody has looked at. Returns the patch, or null if nothing changed. */
+export function lower({ km, w, tex }, cell, list, float, careful = false) {
+  if (careful && !flat(km, w, cell, list) || !settle(km, w, cell, list)) return null;
+  for (let i = 0; i < km.length; i++) tex[i * 2] = float ? km[i] : half(km[i]);
+  return { km, tex };
+}
+
 /** Terrain and buildings of a bundled place, ready for the graphics card. */
 export async function place({ id, levels, city, float, lat, lon }) {
   const [raw, bridges, ...h] = await Promise.all([city ? gunzip(`loc/${id}.bld`) : null, city ? get(`loc/${id}-bridges.json`).then(r => r.json()).catch(() => []) : [],
     ...[0, 1, 2].map(l => levels.includes(l) ? heights({ path: `loc/${id}-${l}.hgt`, w: 512, h: 512, cell: HALF[l] / 256, float, water: l === 0 ? `loc/${id}-water.webp` : null }) : null)]);
-  const list = raw ? footprints(raw) : null; if (list && h[0] && settle(h[0].km, h[0].w, HALF[0] / 256, list)) { const { km, tex } = h[0]; for (let i = 0; i < km.length; i++) tex[i * 2] = float ? km[i] : half(km[i]); }
+  const list = raw ? footprints(raw) : null; if (list && h[0]) lower(h[0], HALF[0] / 256, list, float);
   return { h, raw, bridges, city: raw ? dress(list, bridges, (x, z) => groundAt(h, levels, x, z) ?? 0, styleOf(lat, lon)) : null };
 }
 

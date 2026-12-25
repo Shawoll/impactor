@@ -16,6 +16,7 @@ import { windSpeed } from './physics.js';
 import { scar } from './land.js';
 import { broadTree, firTree } from './trees.js';
 import { carShape, vanShape } from './cars.js';
+import { leftAt } from './people.js';
 
 const R = 6371, RAD = Math.PI / 180, CITY = 4.7;
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -342,6 +343,7 @@ export class World {
     const [x, z] = d.shift, { lat, lon } = home.loc, c = await this.live.city({ lat0: lat, lon0: lon, cx: x, cz: z, reach: 4.4, cap: 42000 }); if (d.gone || home.gone) return;
     const news = c.buildings.filter(b => !this.knows(home, b.x, b.z)), bridges = unknown(c.bridges.filter(b => !this.knows(home, ...b.line[0])), [...home.bridges, ...(home.moreBridges ?? [])]);
     if (news.length) {
+      if (home.loc.live) await this.lower(home, [...(home.list ?? []), ...(home.more ?? []), ...news]);
       const extra = dress(news, bridges, (x, z) => this.heightAt(home, x, z), { ...styleOf(lat, lon), bare: true }); home.pack = home.pack ? joined(home.pack, extra) : extra; (home.more ??= []).push(...news); (home.moreBridges ??= []).push(...bridges);
     }
     (home.discs ??= [[0, 0, home.city]]).push([x, z, 4.4]); if (news.length) settle(); if (!d.st || Math.hypot(x, z) > 2.5) await this.pave(d, c.streets, 0, 0, 5);      // painting them anew stops the picture for a moment, so not while the old ones reach far enough
@@ -384,11 +386,20 @@ export class World {
       } catch (e) { d.problem = e.message; if (l < 2) break; }
     }
     d.base = d.levels.length ? this.heightAt(d, 0, 0) : this.worldHeight(lat, lon);
-    if (d.levels.includes(0) && d.base > -0.02) d.later = this.live.city({ lat0: lat, lon0: lon, reach: 4.4, cap: 42000 }).then(c => {
+    if (d.levels.includes(0) && d.base > -0.02) d.later = this.live.city({ lat0: lat, lon0: lon, reach: 4.4, cap: 42000 }).then(async c => {
+      await this.lower(d, c.buildings);
       d.list = c.buildings; d.bridges = c.bridges; if (d.gone) return; this.pave(d, c.streets, 0, 0, 5);
       if (this.place === d && !this.obs && !this.split) { this.setCity(d); this.grown = 0; }
     }).catch(e => { d.problem = e.message; });
     return d;
+  }
+
+  /** The heights of a live place came before its buildings: take out the hills its towers left, unless someone is already watching an impact there. list: buildings measured from the middle of the maps. */
+  async lower(d, list) {
+    const t = d.h[0], q = t.userData, tall = list.filter(b => b.h > 0.03).map(({ x, z, w, d, h }) => ({ x, z, w, d, h })), busy = () => d.gone || this.fx || this.obs || this.split; if (!q?.km || !tall.length || busy()) return;
+    const r = await work('lower', { km: q.km, w: q.w, tex: t.image.data, cell: 32 / q.w, list: tall, float: this.float }).catch(() => null); if (!r || busy()) return;
+    q.km = r.km; t.image.data = r.tex; t.needsUpdate = true; const p = this.place;
+    d.base = this.heightAt(d, 0, 0); if (p === d || p?.home === d) { p.base = this.heightAt(p, 0, 0); this.U.uBase.value = Math.max(0, p.base); this.shadowDirty = true; }
   }
 
   /** Draw the street map for a place or an observer, `half` km to each side of (x, z). */
@@ -772,7 +783,7 @@ export class World {
     const [patch, city] = await Promise.all([
       covered ? null : this.live.patch({ lat, lon, geo, cx: X, cz: Z, half: 16, size: this.tier ? 2048 : 1024, metres: this.tier ? 15 : 30, water: true, coarse: lv < 0 ? null : { texture: d.c[lv], cx: 0, cz: 0, half: HALF[lv] } }).catch(e => { o.problem = e.message; return null; }),
       known(x, z, 2.4) ? null : this.live.city({ lat0: lat, lon0: lon, cx: X, cz: Z, reach: 2.6, cap: 26000 }).then(c => sx || sz ? { ...c, buildings: c.buildings.map(b => ({ ...b, x: b.x - sx, z: b.z - sz })), bridges: c.bridges.map(b => ({ ...b, line: b.line.map(p => [p[0] - sx, p[1] - sz]) })) } : c).catch(() => null)]);
-    if (patch) o.near = { x, z, c: patch.color, h: heightTexture(await work('sea', { km: this.deepen(patch, lat, lon, X, Z, 16), n: patch.n, cell: 32 / patch.n, float: this.float, wet: patch.wet })), water: patch.water ?? this.blank };
+    if (patch) o.near = { x, z, c: patch.color, h: heightTexture(await work('sea', { km: this.deepen(patch, lat, lon, X, Z, 16), n: patch.n, cell: 32 / patch.n, float: this.float, wet: patch.wet, list: city?.buildings.filter(b => b.h > 0.03).map(b => ({ x: b.x - x, z: b.z - z, w: b.w, d: b.d, h: b.h })) })), water: patch.water ?? this.blank };
     if (city) await this.pave(o, city.streets, x, z, 3.2);
     if (city) { o.list = o.list.concat(city.buildings.filter(b => !known(b.x, b.z))); o.bridges = o.bridges.concat(unknown(city.bridges.filter(b => !known(...b.line[0])), o.bridges)); }
     o.list = spared(o.list.map(b => sx || sz ? { ...b, x: b.x + sx, z: b.z + sz } : b), home.loc).map(b => sx || sz ? { ...b, x: b.x - sx, z: b.z - sz } : b);
@@ -962,7 +973,7 @@ export class World {
     const detail = this.trees.visible && o ? NEAR[this.tier] : 0; this.trees.material.uniforms.uNear.value = detail;
     for (const m of this.nearTrees) { m.visible = detail > 0; if (detail) { m.material.uniforms.uNear.value = detail; const w = m.geometry.userData.order, last = w.findIndex(k => k >= this.trees.geometry.instanceCount); m.geometry.instanceCount = last < 0 ? w.length : last; } }
 
-    if (close && !this.aged && !this.split) { const s = this.paving; this.traffic.use(s ? s.roads ??= roadsFrom(s.streets, s.x, s.z) : null, this.hasCity ? this.works.geometry.userData.decks : null); }
+    if (close && !this.aged && !this.split) { const s = this.paving; if (s) s.left ??= leftAt(...toLatLon(this.place.loc.lat, this.place.loc.lon, s.x, s.z)); this.traffic.use(s ? s.roads ??= roadsFrom(s.streets, s.x, s.z) : null, this.hasCity ? this.works.geometry.userData.decks : null, s?.left); }
     this.cars.visible = !!this.traffic.n && !this.aged && close && !this.split && U.uStC.value.w > 0.5;
     if (this.cars.visible) { this.traffic.step(this.reduced ? 0 : dt, !(this.fx && this.simTime >= 0)); this.carPos.clearUpdateRanges(); this.carDeck.clearUpdateRanges(); this.carDeck.addUpdateRange(0, this.traffic.over * 4); if (this.traffic.fresh) this.traffic.fresh = false; else this.carPos.addUpdateRange(0, this.traffic.n * 4); this.carPos.needsUpdate = this.carDeck.needsUpdate = true; this.cars.geometry.instanceCount = this.traffic.all; this.cars.material.uniforms.uCarOn.value.y = this.fx && this.simTime >= 0 ? 0.7 : 1; }
     this.pickCars(this.cars.visible && o && !o.rim ? [0.12, 0.2, 0.25][this.tier] : 0);

@@ -18,7 +18,27 @@ export function roadsFrom(streets, cx, cz) {
     }
     if (len > 0.06) { sum += len * SHARE[kind]; out.push({ pts, n, len, kind, sum }); } else if (len > 0) out.short.push({ pts, n, len, kind });
   }
-  return out;
+  twins(out, cx, cz); return out;
+}
+/**
+ * Big streets are on the map as two lines, one for each way, drawn in the direction people drive. Two such lines side by side give both away:
+ * `twin` is the side a street has its partner on, 1 right, -1 left, 0 none. `hand` is the side people here keep to, 1 right, -1 left, 0 if there is too little to tell. Next to a border the streets near the middle (cx, cz) count most.
+ */
+function twins(roads, cx, cz) {
+  const C = 0.04, cells = new Map(), id = (i, j) => i * 100003 + j, big = roads.filter(r => r.kind < 5); let km = 0, sum = 0, all = 0;
+  const walk = (r, gap, f) => { const p = r.pts; for (let i = 3, s = gap / 2; i < r.n * 3; i += 3) { const l = p[i + 2] - p[i - 1]; if (!l) continue; const u = (p[i] - p[i - 3]) / l, v = (p[i + 1] - p[i - 2]) / l; for (; s < p[i + 2]; s += gap) f(p[i - 3] + u * (s - p[i - 1]), p[i - 2] + v * (s - p[i - 1]), u, v); } };
+  for (const r of big) walk(r, 0.02, (x, z, u, v) => { const k = id(Math.floor(x / C), Math.floor(z / C)), q = [x, z, u, v, r]; cells.has(k) ? cells.get(k).push(q) : cells.set(k, [q]); });
+  for (const r of roads) r.twin = 0;
+  for (const r of big) {
+    let n = 0, side = 0;
+    walk(r, Math.max(0.02, r.len / 6), (x, z, u, v) => {
+      n++; let near = 0.035, k = 0; const I = Math.floor(x / C), J = Math.floor(z / C);
+      for (let i = I - 1; i < I + 2; i++) for (let j = J - 1; j < J + 2; j++) for (const q of cells.get(id(i, j)) ?? []) { if (q[4] === r || q[4].kind !== r.kind || q[2] * u + q[3] * v > -0.95) continue; const a = q[0] - x, b = q[1] - z, off = b * u - a * v; if (Math.abs(a * u + b * v) < 0.011 && Math.abs(off) > 0.005 && Math.abs(off) < near) { near = Math.abs(off); k = Math.sign(off); } }
+      side += k;
+    });
+    if (Math.abs(side) > n * 0.45) { const w = r.len / (0.3 + (r.pts[0] - cx) ** 2 + (r.pts[1] - cz) ** 2); r.twin = Math.sign(side); km += r.len; all += w; sum -= r.twin * w; }
+  }
+  roads.hand = km > 1 && Math.abs(sum) > all * 0.6 ? Math.sign(sum) : 0;
 }
 
 /** Coarse squares of `size` km around some points: a quick way to rule out what is nowhere near them. */
@@ -70,24 +90,25 @@ function along(r, decks) {
  * pos: x, z, heading. deck: height of the ground, height above it, slope, and whether there is a deck: 0 no, up to 1 while driving onto it, 1 + its luck on it, negative over water.
  */
 export class Traffic {
-  constructor(count, over) { this.over = over; this.max = count += over; this.pos = new Float32Array(count * 4); this.deck = new Float32Array(count * 4); this.crossing = []; this.n = this.all = 0; this.t = 0; this.pace = 1; }
-  use(roads, decks = null) {
-    if (this.roads === roads && this.decks === decks) return; const same = this.roads === roads; this.roads = roads; this.decks = decks; if (same && roads?.length) { this.cross(); this.park(); this.fresh = true; this.step(0); return; } this.cars = []; this.n = this.all = 0; if (!roads?.length) return;
+  constructor(count, over) { this.over = over; this.max = count += over; this.pos = new Float32Array(count * 4); this.deck = new Float32Array(count * 4); this.crossing = []; this.n = this.all = 0; this.t = 0; this.pace = 1; this.hand = 1; }
+  /** left: do they drive on the left in this country? Counts only where the streets don't tell. */
+  use(roads, decks = null, left = false) {
+    const hand = roads?.hand || (left ? -1 : 1); if (this.roads === roads && this.decks === decks && this.hand === hand) return; this.hand = hand; const same = this.roads === roads; this.roads = roads; this.decks = decks; if (same && roads?.length) { this.cross(); this.park(); this.fresh = true; this.step(0); return; } this.cars = []; this.n = this.all = 0; if (!roads?.length) return;
     const rnd = mulberry(23), total = roads[roads.length - 1].sum, km = roads.reduce((s, r) => s + r.len, 0); const n = Math.min((this.max - this.over) >> 1, Math.round(km * 14)); this.n = this.over + n; this.cross();
     for (let i = 0; i < n; i++) {
       const w = rnd() * total; let a = 0, b = roads.length - 1; while (a < b) { const m = (a + b) >> 1; roads[m].sum < w ? a = m + 1 : b = m; }
-      const r = roads[a]; this.cars.push({ r, s: rnd() * r.len, v: SPEED[r.kind] * (0.7 + 0.6 * rnd()), back: rnd() < 0.5, i: 1 });
+      const r = roads[a]; this.cars.push({ r, s: rnd() * r.len, v: SPEED[r.kind] * (0.7 + 0.6 * rnd()), back: rnd() < 0.5, i: 1 }); const c = this.cars[i]; if (r.twin) { c.row = c.back ? -1 : 1; c.back = false; }      // one way: everyone goes forwards, in two rows
     }
     this.park(); this.fresh = true; this.step(0);
   }
   /** Cars on bridges keep to their lane and their distance. */
   cross() {
-    this.crossing = []; const { roads, decks } = this; for (const r of roads ?? []) r.under = false; if (!roads?.length || !decks?.length) return;
+    this.crossing = []; const { roads, decks, hand } = this; for (const r of roads ?? []) r.under = false; if (!roads?.length || !decks?.length) return;
     const rnd = mulberry(47), near = endsOf(roads, decks), lanes = []; let want = 0;
     for (const d of decks) {
       const q = d.rows, box = d.box = [1e9, -1e9, 1e9, -1e9]; for (let i = 0; i < q.length; i += ROW) { box[0] = Math.min(box[0], q[i] - 0.005); box[1] = Math.max(box[1], q[i] + 0.005); box[2] = Math.min(box[2], q[i + 1] - 0.005); box[3] = Math.max(box[3], q[i + 1] + 0.005); }
       const mid = (q.length / ROW >> 1) * ROW, wide = d.left + d.right, many = wide < 0.0045 ? 1 : Math.max(2, Math.floor(wide / LANE)); if (Math.hypot(q[mid], q[mid + 1]) > 5) continue; const w = wayOver(d, near);
-      for (let i = 0; i < many; i++) { const back = d.way ? d.way < 0 : many > 1 && i < many >> 1, side = (d.right - d.left) / 2 + ((i + 0.5) / many - 0.5) * wide, n = w.len / GAP[d.kind]; want += n; lanes.push({ w, back, side, n, v: SPEED[d.kind] * (0.85 + 0.25 * rnd()) }); }
+      for (let i = 0; i < many; i++) { const back = d.way ? d.way * hand < 0 : many > 1 && (hand > 0 ? i : many - 1 - i) < many >> 1, side = (d.right - d.left) / 2 + ((i + 0.5) / many - 0.5) * wide, n = w.len / GAP[d.kind]; want += n; lanes.push({ w, back, side, n, v: SPEED[d.kind] * (0.85 + 0.25 * rnd()) }); }
     }
     const few = Math.min(1, this.over / Math.max(1, want));
     for (const l of lanes) { const n = Math.floor(l.n * few + rnd()), from = rnd(); for (let i = 0; i < n && this.crossing.length < this.over; i++) this.crossing.push({ ...l, s: (i + from + (n > 1 ? 0.6 * rnd() : 0)) / n * l.w.len % l.w.len, i: 1 }); }
@@ -99,8 +120,8 @@ export class Traffic {
     const { roads, pos: P } = this, rnd = mulberry(29); let k = this.n;
     for (const r of roads.filter(r => r.kind > 1 && Math.hypot(r.pts[0], r.pts[1]) < 2.2).sort((a, b) => Math.hypot(a.pts[0], a.pts[1]) - Math.hypot(b.pts[0], b.pts[1]))) {
       for (let i = 1; i < r.n && k < this.max; i++) {
-        const a = i * 3 - 3, p = r.pts, l = p[a + 5] - p[a + 2], dx = (p[a + 3] - p[a]) / l, dz = (p[a + 4] - p[a + 1]) / l, off = r.kind < 5 ? 0.0066 : 0.0044;
-        for (let s = 0.012; s < l - 0.012 && k < this.max; s += 0.0062) { if (rnd() > 0.42) continue; const d = rnd() < 0.5 ? -1 : 1; P.set([r.under ? AWAY : p[a] + dx * s - dz * d * off, p[a + 1] + dz * s + dx * d * off, dx * d, dz * d], k++ * 4); }
+        const a = i * 3 - 3, p = r.pts, l = p[a + 5] - p[a + 2], dx = (p[a + 3] - p[a]) / l, dz = (p[a + 4] - p[a + 1]) / l, off = (r.kind < 5 ? 0.0066 : 0.0044) * (-r.twin || this.hand);
+        for (let s = 0.012; s < l - 0.012 && k < this.max; s += 0.0062) { if (rnd() > 0.42) continue; const d = rnd() < 0.5 && !r.twin ? -1 : 1; P.set([r.under ? AWAY : p[a] + dx * s - dz * d * off, p[a + 1] + dz * s + dx * d * off, dx * d, dz * d], k++ * 4); }
       }
     }
     this.all = k;
@@ -118,7 +139,7 @@ export class Traffic {
     for (let k = this.over; k < this.n; k++) {
       const c = this.cars[k - this.over], { pts, n, len } = c.r; c.s += c.v * dt * this.pace; if (c.s >= len) { c.s -= len; c.i = 1; }
       const s = c.back ? len - c.s : c.s; let i = c.i; while (i < n - 1 && pts[i * 3 + 2] < s) i++; while (i > 1 && pts[i * 3 - 1] > s) i--; c.i = i;
-      const a = i * 3 - 3, l = pts[a + 5] - pts[a + 2] || 1e-6, f = (s - pts[a + 2]) / l, dx = (pts[a + 3] - pts[a]) / l, dz = (pts[a + 4] - pts[a + 1]) / l, d = c.back ? -1 : 1, lane = c.r.kind < 5 ? 0.0032 : 0.0018;
+      const a = i * 3 - 3, l = pts[a + 5] - pts[a + 2] || 1e-6, f = (s - pts[a + 2]) / l, dx = (pts[a + 3] - pts[a]) / l, dz = (pts[a + 4] - pts[a + 1]) / l, d = c.back ? -1 : 1, lane = (c.r.kind < 5 ? 0.0032 : 0.0018) * (c.row ?? this.hand);
       P[k * 4] = c.r.under ? AWAY : pts[a] + dx * l * f - dz * d * lane; P[k * 4 + 1] = pts[a + 1] + dz * l * f + dx * d * lane; P[k * 4 + 2] = dx * d; P[k * 4 + 3] = dz * d;
     }
   }
