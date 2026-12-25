@@ -91,7 +91,7 @@ body:is([data-mode=arrive], [data-mode=launch], [data-mode=flyby]) #caption { bo
 #versus h2 { font: 520 27px/1.1 Anybody, sans-serif; font-stretch: 88%; }
 #versus dl { display: grid; grid-template-columns: auto 1fr; gap: 1px 16px; margin-top: 9px; font-size: 14.5px; } #versus dt { color: #c4cccf; } #versus dt i { display: inline-block; width: 9px; height: 9px; margin-right: 7px; background: var(--c); border-radius: 50%; } #versus dd { margin: 0; font-weight: 560; }
 body[data-mode=compare] .shade { background: linear-gradient(to top, rgb(4 7 11 / .94), rgb(4 7 11 / .72) 300px, transparent 520px), linear-gradient(to bottom, rgb(4 7 11 / .5), transparent 110px); }
-body:is([data-mode=street], [data-mode=after]) :is(.tools, .figure, .ruler, #farBox), body[data-mode=aim] :is(.tools, .find) { --iron: #d3d9da; text-shadow: 0 1px 6px rgb(4 7 11 / .85), 0 0 2px rgb(4 7 11 / .6); }   /* readable over pale dust, sky and green land too */
+body:is([data-mode=street], [data-mode=after]) :is(.tools, .figure, .ruler, #farBox, #story), body[data-mode=flyby] .tools, body[data-mode=aim] :is(.tools, .find) { --iron: #d3d9da; text-shadow: 0 1px 6px rgb(4 7 11 / .85), 0 0 2px rgb(4 7 11 / .6); }   /* readable over pale dust, sky, green land and clouds too */
 body:is([data-mode=street], [data-mode=after]) .shade { background: linear-gradient(to top, rgb(4 7 11 / .86), rgb(4 7 11 / .5) 150px, transparent 270px), linear-gradient(to bottom, rgb(4 7 11 / .6), transparent 110px); }
 body:not([data-mode=street]) #farBox, body[data-mode=street] :is(#look, #versusStart), body[data-mode=compare] :is(#look, #stand, #versusStart, #later), body[data-mode=street] #later, body[data-mode=after] :is(#look, #stand, #versusStart) { display: none; }
 #farBox { flex: 0 1 280px; font-size: 14px; color: var(--iron); } #farBox output { color: var(--nickel); margin-left: 4px; } #farBox input { display: block; width: 100%; accent-color: var(--olivine); margin: 8px 0 0; height: 16px; }
@@ -246,6 +246,7 @@ dialog form { margin-top: 24px; display: flex; }
   #places { margin-top: 14px !important; grid-template-columns: 1fr 1fr; width: 100%; } #places button { font-size: 16px; padding: 7px 0; } #stories button { padding: 7px 0; }
   #caption { bottom: 316px; font-size: 20px; } #story { bottom: 20px; } #story h2 { font-size: 26px; } #story h2 span { display: block; margin: 2px 0 0; font-size: 18px; } #story p { font-size: 16px; }
   #versus { inset: 0 0 232px 0; grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } #versus::before { display: none; } #versus article { padding-bottom: 10px; } #versus h2 { font-size: 18px; } #versus dl { font-size: 13px; gap: 0 12px; margin-top: 4px; } #versus article:first-child { align-self: end; }
+  #story div { flex-wrap: wrap; gap: 2px 16px; } #story div button { white-space: nowrap; } #story .main { padding-left: 14px; padding-right: 14px; } .plate[data-rim] :is(dl, .small) { display: none; }      /* the view matters more there */
   .replay button { padding: 6px 0; } #farBox { flex: 1 1 100%; }
   .lead { margin-top: 18px; font-size: 27px; }
   body[data-mode=aim] #places { display: flex; overflow-x: auto; margin: 10px -16px 0; padding: 0 16px 6px; gap: 18px; scrollbar-width: none; }

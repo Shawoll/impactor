@@ -65,7 +65,7 @@ export const ROW = 8;
 const WIDE = { motorway: 0.0115, trunk: 0.011, primary: 0.0105, rail: 0.0056 }, DECK = 0.0016;
 /** The map cuts a bridge into pieces wherever a tag changes. Put them back together. */
 function chains(bridges) {
-  const left = bridges.filter(b => b.line.length > 1).map(b => ({ rail: b.kind === 'rail', kind: STREET[b.kind] ?? 5, wide: WIDE[b.kind] ?? 0.0085, p: b.line.map(q => [q[0], q[1]]) })), out = [], aim = (a, b) => { const x = b[0] - a[0], z = b[1] - a[1], l = Math.hypot(x, z) || 1; return [x / l, z / l]; };
+  const left = bridges.filter(b => b.line.length > 1).map(b => ({ rail: b.kind === 'rail', kind: STREET[b.kind] ?? 5, wide: b.wide ?? WIDE[b.kind] ?? 0.0085, p: b.line.map(q => [q[0], q[1]]) })), out = [], aim = (a, b) => { const x = b[0] - a[0], z = b[1] - a[1], l = Math.hypot(x, z) || 1; return [x / l, z / l]; };
   while (left.length) {
     const c = left.pop();
     for (let more = true; more;) {
@@ -116,7 +116,7 @@ function bridgesInto(m, list, ground, marks, decks) {
   }
   const deck = (x, z, reach = 0.05) => { let y = null, d = reach; for (const L of lead) { const b = beside(L, x, z); if (b.d < d) { d = b.d; y = L.y(b.s); } } return y; };
   for (const L of lead) {
-    const luck = hash(...L.p[0]); let left = 0, right = 0;
+    const luck = L.luck = hash(...L.p[0]); let left = 0, right = 0;
     for (const c of L.all) {
       const mid = walk(c, c.len / 2); let gl = 1, gr = 1; for (const o of L.all) if (o !== c) { const b = beside(o, mid[0], mid[1]); if (b.past > 0.01) continue; const k = b.off * (b.u * mid[2] + b.v * mid[3] > 0 ? -1 : 1); if (k > 0.0015) gr = Math.min(gr, k); else if (k < -0.0015) gl = Math.min(gl, -k); else if (o.len > c.len || (o.len === c.len && L.all.indexOf(o) < L.all.indexOf(c))) gl = gr = 0; }
       if (!gl) continue;      // two tracks drawn on top of each other
@@ -143,7 +143,19 @@ function bridgesInto(m, list, ground, marks, decks) {
     }
     if (L.hung) hang(m, L, left + 0.0012, right + 0.0012, land, luck);
   }
+  /** The deck of a landmark's own bridge under (x, z): its height, luck and whether there is water below. Null beside it and beyond its ends. */
+  deck.of = (mark, x, z) => { const L = lead.find(l => l.mark === mark), b = L && beside(L, x, z); return b && b.d < 0.006 && b.past < 1e-4 ? { y: L.y(b.s), luck: L.luck, wet: L.river && b.s > L.run[0] && b.s < L.run[1] } : null; };
   return deck;
+}
+/** Tram tracks in the form `Trams` in traffic.js drives on: rows as in `wayOver`, close enough together to follow the arch of the bridge. */
+function rails(mark, { line, stops }, land, deck) {
+  const rows = []; let s = 0, luck = 0;
+  line.forEach(([x, z], i) => {
+    const [a, b] = i ? line[i - 1] : [x, z], l = Math.hypot(x - a, z - b), n = Math.max(1, Math.ceil(l / 0.012));
+    for (let k = i ? 1 : n; k <= n; k++) { const t = k / n, px = mix(a, x, t), pz = mix(b, z, t), g = land(px, pz), d = deck.of(mark, px, pz); if (d) luck = d.luck; rows.push(px, pz, s + l * t, g, d ? Math.max(d.y, g + 0.0007) - g : 0, 0, 0, d ? 1 + d.wet : 0); }
+    s += l;
+  });
+  return { tram: true, stops, luck, len: s, rows: Float32Array.from(rows) };
 }
 /** Two gate towers with main cables and hangers, where the water is too wide for piers. */
 function hang(m, L, left, right, land, luck) {
@@ -160,10 +172,10 @@ function hang(m, L, left, right, land, luck) {
 
 /**
  * Everything of a city that needs a shape of its own, as a mesh, or null if there is nothing.
- * `decks` are the roads across the bridges, for the traffic. lat, lon: where the coordinates are measured from. bare: bridges only, because the landmarks are there already.
+ * `decks` are the roads across the bridges, for the traffic, and the tracks of trams (`tram`). lat, lon: where the coordinates are measured from. bare: bridges only, because the landmarks are there already.
  */
 export function structures(bridges, ground, { lat, lon, bare = false }) {
   const m = new Builder(), decks = [], marks = bare ? [] : landmarks(lat, lon), lines = [...bridges, ...marks.flatMap(q => q.lines ?? [])], deck = lines.length ? bridgesInto(m, lines, ground, marks, decks) : () => null;
-  for (const q of marks) if (!q.bridge || deck(q.x, q.z) !== null) q.build(m, { ground: (x, z) => Math.max(0, ground(x, z)), deck });
+  for (const q of marks) if (!q.bridge || deck(q.x, q.z) !== null) { const land = (x, z) => Math.max(0, ground(x, z)); q.build(m, { ground: land, deck }); for (const t of q.trams ?? []) decks.push(rails(q, t, land, deck)); }
   return m.n ? { ...m.pack(), decks } : null;
 }

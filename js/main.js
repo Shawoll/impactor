@@ -66,11 +66,11 @@ function fitMarks() {
 function insets() {
   if (!world) return; fitMarks();
   const wide = innerWidth > 1080, m = body.dataset.mode, dock = document.querySelector('.dock').offsetHeight;
-  document.documentElement.style.setProperty('--dock', `${dock}px`);   // panels on phones stand on top of the buttons, however many rows those take
+  document.documentElement.style.setProperty('--dock', `${story ? $('story').offsetHeight + 20 : dock}px`);   // panels on phones stand on top of the buttons, however many rows those take
   world.inset = { left: m === 'globe' ? (wide ? 330 : 0) : 0, right: ['impact', 'aim', 'path', 'mission', 'after'].includes(m) && innerWidth > 720 ? 330 : 0, bottom: m === 'globe' ? (wide ? 0 : -innerHeight * (innerWidth > 720 ? 0.34 : 0.5)) : m === 'aim' || m === 'impact' || m === 'after' ? (wide ? 110 : 200) : 0 };
   if (innerWidth <= 720 && ['path', 'mission', 'after'].includes(m)) world.inset.bottom = $('voyage').offsetHeight + (m === 'after' ? dock - 20 : 0);
   if (m === 'aim' && innerWidth <= 720) world.inset.bottom = dock + $('rock').offsetHeight - 160;
-  if (story) world.inset = { left: 0, right: 0, bottom: 150 };
+  if (story) world.inset = { left: 0, right: 0, bottom: m !== 'street' ? 150 : innerWidth > 720 ? 0 : $('story').offsetHeight };
   if (m === 'impact' && innerWidth <= 720) world.inset.bottom = innerHeight * 0.5;
 }
 /** People within m metres of a place: bundled tables for the named places, worked out on the spot elsewhere. */

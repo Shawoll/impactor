@@ -7,15 +7,15 @@ import { mulberry, readPatch, groundAt, footprints, HALF } from './decode.js';
 import { work } from './work.js';
 import { LOCATIONS } from './locations.js';
 import { Live } from './live.js';
-import { spared } from './landmarks.js';
+import { spared, tracks } from './landmarks.js';
 import { SHARES, dress, joined, moved, roofOf, styleOf } from './city.js';
-import { shifted, unknown } from './structures.js';
+import { ROW, shifted, unknown } from './structures.js';
 import { ruinShape } from './ruins.js';
 import { toLatLon, toLocal } from './geo.js';
 import { windSpeed } from './physics.js';
 import { scar } from './land.js';
 import { broadTree, firTree } from './trees.js';
-import { carShape, vanShape } from './cars.js';
+import { carShape, tramShape, vanShape } from './cars.js';
 import { leftAt } from './people.js';
 
 const R = 6371, RAD = Math.PI / 180, CITY = 4.7;
@@ -186,8 +186,17 @@ export class World {
     const some = (shape, max) => { const g = new T.InstancedBufferGeometry(); for (const [n, a, w] of shape) g.setAttribute(n, new T.BufferAttribute(a, w)); for (const n of ['iCar', 'iDeck']) g.setAttribute(n, new T.InstancedBufferAttribute(new Float32Array(max * 4), 4).setUsage(35048)); g.setAttribute('iSeed', new T.InstancedBufferAttribute(new Float32Array(max), 1).setUsage(35048)); g.instanceCount = 0; return g; };
     this.nearCars = [carShape(), vanShape()].map((s, i) => this.add(some([['position', s.position, 3], ['normal', s.normal, 3], ['aPart', s.part, 1]], 400), this.mat(G.nearCarVert, G.nearCarFrag, {}, { uVan: { value: i }, uCarOn: this.cars.material.uniforms.uCarOn })));
     const strip = [], X = [-6, -2, 2, 6, 11, 18]; for (let i = 1; i < X.length; i++) for (const [x, z] of [[X[i - 1], -5], [X[i - 1], 5], [X[i], 5], [X[i - 1], -5], [X[i], 5], [X[i], -5]]) strip.push(x, 0, z);
-    this.nearCars.push(this.add(some([['position', new Float32Array(strip), 3]], 800), this.mat(G.carGroundVert, G.carGroundFrag, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16, blending: 5, blendSrc: 201, blendDst: 205 }, { uCarOn: this.cars.material.uniforms.uCarOn }), 1));      // 5, 201, 205: custom blending, light added and ground darkened by alpha
+    this.nearCars.push(this.add(some([['position', new Float32Array(strip), 3]], 800), this.mat(G.carGroundVert, G.carGroundFrag, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16, blending: 5, blendSrc: 201, blendDst: 205 }, { uCarOn: this.cars.material.uniforms.uCarOn, uTram: { value: 0 } }), 1));      // 5, 201, 205: custom blending, light added and ground darkened by alpha
     for (const m of this.nearCars) m.visible = false;
+    this.rails = this.add(new T.BufferGeometry(), this.mat(G.railVert, G.railFrag, { transparent: true, depthWrite: false, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16 }, { uPx: this.cars.material.uniforms.uPx }), 1); this.rails.visible = false;
+    // Trams: first and last pieces, the ones between, and the shadow under each
+    const { ends, mids } = this.traffic.trams, own = this.cars.material.uniforms, flat = []; for (let i = 0; i < 9; i++) for (const [x, z] of [[-2, -9], [-2, 9], [2, 9], [-2, -9], [2, 9], [2, -9]]) flat.push(-10 + i * 4 + x, 0, z);
+    this.trams = [ends, mids].flatMap((l, i) => {
+      const s = tramShape(!i), pos = new T.InstancedBufferAttribute(l.pos, 4).setUsage(35048), deck = new T.InstancedBufferAttribute(l.deck, 4).setUsage(35048), seed = new T.InstancedBufferAttribute(l.seed, 1).setUsage(35048);
+      return [[[['position', s.position, 3], ['normal', s.normal, 3], ['aPart', s.part, 1]], this.mat(G.tramVert, G.tramFrag, {}, { uCab: { value: 1 - i }, uPx: own.uPx, uCarOn: own.uCarOn }), 0], [[['position', new Float32Array(flat), 3]], this.mat(G.carGroundVert, G.carGroundFrag, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16, blending: 5, blendSrc: 201, blendDst: 205 }, { uCarOn: own.uCarOn, uTram: { value: 1 } }), 1]].map(([shape, mat, order]) => {
+        const g = new T.InstancedBufferGeometry(); for (const [k, a, w] of shape) g.setAttribute(k, new T.BufferAttribute(a, w)); g.setAttribute('iCar', pos); g.setAttribute('iDeck', deck); g.setAttribute('iSeed', seed); g.instanceCount = 0; const m = this.add(g, mat, order); m.visible = false; m.userData.list = l; return m;
+      });
+    });
 
     const points = (vert, own, blending, order, depthWrite = false) => {
       const m = new T.Points(new T.BufferGeometry(), this.mat(vert, G.puffFrag, { transparent: true, depthWrite, blending }, { uT: { value: 0 }, uPx: { value: 1 }, uHard: { value: 0 }, ...own }));
@@ -404,9 +413,9 @@ export class World {
 
   /** Draw the street map for a place or an observer, `half` km to each side of (x, z). */
   async pave(o, streets, x, z, half) {
-    if (!streets?.length) return;
+    if (!streets?.length) return; const loc = o.loc ?? this.place.loc;
     try {
-      const bmp = await this.live.city({ paint: true, streets, half, size: this.tier ? 4096 : 2048 }); if (o.gone) { bmp.close(); return; }
+      const bmp = await this.live.city({ paint: true, streets, tracks: tracks(loc.lat, loc.lon, x, z), half, size: this.tier ? 4096 : 2048 }); if (o.gone) { bmp.close(); return; }
       const t = new T.Texture(bmp); t.flipY = false; t.colorSpace = T.NoColorSpace; t.minFilter = T.LinearMipmapLinearFilter; t.magFilter = T.LinearFilter; t.generateMipmaps = true; t.needsUpdate = true;
       t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy()); this.renderer.initTexture(t); bmp.close();
       o.st = { t, x, z, half, k: 0, streets }; if (this.place === o || this.obs === o) this.bindStreets(); this.shadowDirty = true;
@@ -416,7 +425,7 @@ export class World {
   async paveNear(o) {
     const s = o.st ?? this.place?.st; if (!s?.streets?.length || Math.max(Math.abs(o.x - s.x), Math.abs(o.z - s.z)) > s.half) return;
     try {
-      const half = [0.17, 0.35, 0.4][this.tier], bmp = await this.live.city({ paint: true, streets: s.streets, cx: o.x - s.x, cz: o.z - s.z, half, size: this.tier ? 2048 : 1024 }), t = new T.Texture(bmp);
+      const half = [0.17, 0.35, 0.4][this.tier], bmp = await this.live.city({ paint: true, streets: s.streets, cx: o.x - s.x, cz: o.z - s.z, tracks: tracks(this.place.loc.lat, this.place.loc.lon, o.x, o.z), half, size: this.tier ? 2048 : 1024 }), t = new T.Texture(bmp);
       t.flipY = false; t.colorSpace = T.NoColorSpace; t.minFilter = T.LinearMipmapLinearFilter; t.magFilter = T.LinearFilter; t.generateMipmaps = true; t.needsUpdate = true; t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy()); this.renderer.initTexture(t); bmp.close(); o.sd = { t, x: o.x, z: o.z, half };
     } catch (e) { console.warn('Street detail:', e.message); }
   }
@@ -834,7 +843,7 @@ export class World {
     }
     const at = old => { U.uLand.value.x = old; return this.survey(1, 1, a, 0, r, 0)(0, 0).h; }, o = this.obs = { rim: true, x: r * Math.cos(a), z: r * Math.sin(a), km: r, young: at(0), old: at(1), yaw: 0, fov: 58, height: eye };   // the largest craters only show from higher up
     [U.uCr.value.w, U.uLand.value.x, U.uExag.value, U.uLake.value.x] = was;
-    o.before = Math.max(0, this.heightAt(this.place, o.x, o.z)); o.ground = o.young; o.pitch = -clamp(Math.atan2(U.uCr.value.y, cr) * 0.75, 0.06, 0.32); this.plant(o); this.gather(o); this.aged = 'moved'; this.goal = null;
+    o.before = Math.max(0, this.heightAt(this.place, o.x, o.z)); o.ground = o.young; o.pitch = o.down = -clamp(Math.atan2(U.uCr.value.y, cr) * 0.75, 0.06, 0.32); this.plant(o); this.gather(o); this.aged = 'moved'; this.goal = null;
   }
   leaveStreet() {
     const o = this.obs; if (!o) return; const U = this.U; this.obs = null; U.uObsOn.value = 0; U.uGust.value = U.uSear.value = 0; this.rock.visible = this.trail.visible = false; this.rock.material.uniforms.uHeat.value = 0;
@@ -948,7 +957,7 @@ export class World {
     // Dusk falls when a place is chosen at night; the globe itself is always shown in daylight
     const dark = this.night && (this.place && this.heading) ? 1 : 0; this.nightK += clamp(dark - this.nightK, -dt * 1.4, dt * 1.4);
     const nk = ease(this.nightK); this.sun.lerpVectors(DAY, NIGHT, nk).normalize(); U.uNight.value = step(0.45, 1, nk);
-    const I = this.insetNow, ik = 1 - Math.exp(-dt * 5); for (const k in I) I[k] = mix(I[k], this.override || (this.obs && !this.obs.rim) || this.split || this.space.on === 'near' ? 0 : this.inset[k], ik);
+    const I = this.insetNow, ik = 1 - Math.exp(-dt * 5); for (const k in I) I[k] = mix(I[k], this.override || this.split || this.space.on === 'near' ? 0 : this.inset[k], ik);
     if (this.shake > 0.01) this.shake *= Math.exp(-dt * 1.6);
     if (this.flash > 0.002) this.flash *= Math.exp(-dt * 2.6); else this.flash = 0;
     if (this.space.on) { this.space.render(dt); return; }
@@ -976,12 +985,14 @@ export class World {
     if (close && !this.aged && !this.split) { const s = this.paving; if (s) s.left ??= leftAt(...toLatLon(this.place.loc.lat, this.place.loc.lon, s.x, s.z)); this.traffic.use(s ? s.roads ??= roadsFrom(s.streets, s.x, s.z) : null, this.hasCity ? this.works.geometry.userData.decks : null, s?.left); }
     this.cars.visible = !!this.traffic.n && !this.aged && close && !this.split && U.uStC.value.w > 0.5;
     if (this.cars.visible) { this.traffic.step(this.reduced ? 0 : dt, !(this.fx && this.simTime >= 0)); this.carPos.clearUpdateRanges(); this.carDeck.clearUpdateRanges(); this.carDeck.addUpdateRange(0, this.traffic.over * 4); if (this.traffic.fresh) this.traffic.fresh = false; else this.carPos.addUpdateRange(0, this.traffic.n * 4); this.carPos.needsUpdate = this.carDeck.needsUpdate = true; this.cars.geometry.instanceCount = this.traffic.all; this.cars.material.uniforms.uCarOn.value.y = this.fx && this.simTime >= 0 ? 0.7 : 1; }
+    this.layRails(this.cars.visible ? this.works.geometry.userData.decks : null); for (const m of this.trams) { const n = m.userData.list.n; m.visible = this.cars.visible && n > 0; m.geometry.instanceCount = n; if (m.visible) for (const k of ['iCar', 'iDeck', 'iSeed']) m.geometry.getAttribute(k).needsUpdate = true; }
     this.pickCars(this.cars.visible && o && !o.rim ? [0.12, 0.2, 0.25][this.tier] : 0);
 
     // Camera
     const far = this.far, pan = this.pan, pivot = V(pan?.x ?? 0, mix(cam.y + (this.split ? U.uBase.value : 0), -R, far) - (pan ? (pan.x ** 2 + pan.z ** 2) / (2 * R) : 0), pan?.z ?? 0), cosE = Math.cos(cam.el);
     let near; c.fov = o ? o.fov : 38; c.updateProjectionMatrix();
     if (o) {
+      if (o.rim && !o.turned) o.pitch = Math.max(o.down, (0.115 - (1 - this.insetNow.bottom / this.vh) / 2) * o.fov * RAD);      // the far rim stays in sight above a panel, and below the heading
       const j = this.jolt || 0, w = (a, b) => Math.sin(now * a) * 0.6 + Math.sin(now * b + 1) * 0.4, yaw = o.yaw + w(0.041, 0.067) * j * 0.012, pitch = o.pitch + w(0.053, 0.079) * j * 0.014;
       c.position.copy(o.at).addScaledVector(o.up, mix(o.eye, o.roof ? o.roof * 0.27 + 0.004 : 0.0022, o.fell || 0)); c.up.copy(o.up).addScaledVector(o.side, w(0.033, 0.059) * j * 0.02 + (o.fell || 0) * 0.16).normalize();
       const dir = o.fwd.clone().multiplyScalar(Math.cos(yaw)).addScaledVector(o.side, -Math.sin(yaw)).multiplyScalar(Math.cos(pitch)).addScaledVector(o.up, Math.sin(pitch));
@@ -1062,6 +1073,18 @@ export class World {
     if (cr) { let to = d.n; while (from < to) { const m = (from + to) >> 1; if (Math.hypot(P[m * 2], P[m * 2 + 1]) < cr * 1.1) from = m + 1; else to = m; } }
     if (from !== d.from) { d.from = from; for (const k of ['iPos', 'iSize', 'iMisc', 'iAng', 'iRuin']) { const a = g.getAttribute(k), s = a.itemSize; a.array.set(d.all[k].subarray(from * s, (from + Math.min(d.most, d.n - from)) * s)); a.needsUpdate = true; } }
     g.instanceCount = Math.min(d.n - from, d.most, Math.round(n)); return [from, from + g.instanceCount];
+  }
+  /** The rails of the trams, two to a track, but not on a bridge: its deck has its own. */
+  layRails(decks) {
+    const m = this.rails; m.visible = !!decks && m.userData.n > 0; if (!decks || m.userData.decks === decks) return; const pos = [], rail = [], ix = [];
+    for (const { tram, rows: q } of decks) if (tram) for (const side of [-1, 1]) {
+      let on = false; const put = (x, z, u, v) => { const n = pos.length / 3; for (const e of [-1, 1]) { pos.push(x, 0, z); rail.push(-v, u, side * 0.00075, e); } if (on) ix.push(n - 2, n - 1, n + 1, n - 2, n + 1, n); on = true; };
+      for (let i = ROW; i < q.length; i += ROW) {
+        if (q[i + 7] || q[i - ROW + 7]) { on = false; continue; } const x = q[i - ROW], z = q[i - ROW + 1], dx = q[i] - x, dz = q[i + 1] - z, l = Math.hypot(dx, dz) || 1, a = Math.max(0, i - 2 * ROW), b = Math.min(q.length - ROW, i + ROW), way = (s, e) => { const u = q[e] - q[s], v = q[e + 1] - q[s + 1], w = Math.hypot(u, v) || 1; return [u / w, v / w]; }, p = way(a, i), r = way(i - ROW, b);
+        for (let k = on ? 1 : 0; k <= 4; k++) { const [u, v] = k === 0 ? p : k === 4 ? r : [dx / l, dz / l]; put(x + dx * k / 4, z + dz * k / 4, u, v); }
+      }
+    }
+    m.geometry.dispose(); const g = m.geometry = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(pos), 3)); g.setAttribute('aRail', new T.BufferAttribute(new Float32Array(rail), 4)); g.setIndex(ix); m.userData.decks = decks; m.userData.n = ix.length; m.visible = ix.length > 0;
   }
   /** Hand the cars within `reach` km of whoever stands here to the detailed meshes. */
   pickCars(reach) {

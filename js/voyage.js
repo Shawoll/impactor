@@ -31,7 +31,7 @@ export class Voyage {
     const box = this.app.$('spaceTags'), want = this.marks?.() ?? [], used = [], p = this.app.$('voyage').getBoundingClientRect(), under = q => p.width && q[0] + 60 > p.left && q[0] < p.right && q[1] > p.top - 8 && q[1] < p.bottom + 8; while (box.children.length < want.length) box.append(document.createElement('span'));
     [...box.children].forEach((el, i) => { const w = want[i]; let on = w?.at; if (on && (under(on) || used.some(u => Math.abs(u[0] - on[0]) < 78 && Math.abs(u[1] - on[1]) < 20))) on = null; el.style.visibility = on ? 'visible' : 'hidden'; if (!on) return; used.push(on); if (el.textContent !== w.text) el.textContent = w.text; if (el.className !== (w.kind ?? '')) el.className = w.kind ?? ''; el.style.transform = `translate(${on[0].toFixed(1)}px, ${on[1].toFixed(1)}px)`; });
   }
-  panel(html) { const p = this.app.$('voyage'); p.innerHTML = html; p.hidden = false; p.scrollTop = 0; this.app.insets(); return p; }
+  panel(html) { const p = this.app.$('voyage'); p.innerHTML = html; p.removeAttribute('data-rim'); p.hidden = false; p.scrollTop = 0; this.app.insets(); return p; }
   close() { this.space.closeMap(); this.space.on = null; if (this.app.world.obs?.rim) this.app.world.leaveStreet(); if (this.app.world.aged) this.app.world.young(); this.view = null; this.marks = null; this.run = null; this.after = null; this.app.$('voyage').hidden = true; this.app.$('caption').hidden = true; this.app.$('spaceTags').innerHTML = ''; this.app.$('skip').hidden = true; }
   /** Back to the rock above its target. */
   async back() { if (this.moving) return; this.moving = true; await this.app.dip(() => { this.close(); this.app.toAim(); }); this.moving = false; }
@@ -161,7 +161,7 @@ export class Voyage {
     if ($('landAgain')) $('landAgain').onclick = async () => { if (this.moving) return; this.moving = true; await app.dip(() => { sim.seed = newSeed(); world.reshape(sim.seed); if (world.obs) world.enterRim(); app.remember(); }); this.moving = false; };
     if ($('landRim')) $('landRim').onclick = async () => {
       if (this.moving) return; this.moving = true;
-      await app.dip(() => { if (world.obs) { world.leaveStreet(); world.touched = false; Object.assign(world.cam, world.ageView()); } else world.enterRim(); $('landRim').textContent = world.obs ? t('From above') : t('From the rim'); }); this.moving = false;
+      await app.dip(() => { if (world.obs) { world.leaveStreet(); world.touched = false; Object.assign(world.cam, world.ageView()); } else world.enterRim(); $('landRim').textContent = world.obs ? t('From above') : t('From the rim'); $('voyage').toggleAttribute('data-rim', !!world.obs); app.insets(); }); this.moving = false;
     };
     if ($('landWorld')) $('landWorld').onclick = () => this.years();
     const V = this.after = { x, on: true, seek: q => { V.x = q; V.on = false; V.label(); }, label: () => { $('play').textContent = V.on ? t('Pause') : V.x >= 1 ? t('Replay') : t('Play'); }, toggle: () => { if (V.x >= 1) V.x = 0; V.on = !V.on; V.label(); } }; V.label();

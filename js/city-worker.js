@@ -31,8 +31,8 @@ export async function cityAround({ lat0, lon0, cx = 0, cz = 0, reach = 3, cap = 
   buildings.sort((a, b) => b.w * b.d * b.h - a.w * a.d * a.h);
   return { buildings: buildings.slice(0, cap), bridges, streets: Int16Array.from(streets) };
 }
-/** Draw streets (red), greenery (green) and main roads (blue) into one picture, `half` km to each side. */
-export function paint({ streets, half, size }) {
+/** Draw streets and tram tracks (red), greenery (green) and main roads (blue) into one picture, `half` km to each side. */
+export function paint({ streets, tracks = [], half, size }) {
   const c = new OffscreenCanvas(size, size), g = c.getContext('2d'), k = size / (2 * half), layers = new Map();
   g.fillStyle = '#000'; g.fillRect(0, 0, size, size); g.globalCompositeOperation = 'lighter'; g.lineJoin = g.lineCap = 'round';
   for (let i = 0; i < streets.length;) {
@@ -41,13 +41,14 @@ export function paint({ streets, half, size }) {
   }
   for (const [kind, path] of layers) if (kind >= 20) { g.fillStyle = kind === 21 ? '#0f0' : '#090'; g.fill(path); }
   for (const [kind, path] of layers) if (kind < 20) { g.globalCompositeOperation = 'lighten'; g.lineWidth = Math.max(1.6, WIDTH[kind] / 1000 * k); g.strokeStyle = kind === 8 ? '#500000' : kind < 5 ? '#ff00ff' : kind === 5 ? '#ff0080' : '#ff0000'; g.stroke(path); }
+  g.strokeStyle = '#900000'; g.lineWidth = 0.0036 * k; for (const t of tracks) { g.beginPath(); for (const [x, z] of t) g.lineTo((x + half) * k, (z + half) * k); g.stroke(); }
   return c.transferToImageBitmap();
 }
 /**
  * The streets around one spot in detail, `half` km to each side of (cx, cz): roadway (red), paving (green), paint on the road (blue).
- * The map gives the course and rank of a street. Widths, markings and crossings are invented from the rank.
+ * tracks: tram lines as [x, z] in km from (cx, cz). The map gives the course and rank of a street. Widths, markings and crossings are invented from the rank.
  */
-export function paintNear({ streets, cx, cz, half, size }) {
+export function paintNear({ streets, tracks = [], cx, cz, half, size }) {
   const c = new OffscreenCanvas(size, size), g = c.getContext('2d'), k = size / (2 * half), m = k / 1000, lines = [], nodes = new Map();
   for (let i = 0; i < streets.length;) {
     const kind = streets[i++], n = streets[i++], at = i; i += n * 2; if (kind > 8) continue; const pts = []; let near = false;
@@ -69,6 +70,8 @@ export function paintNear({ streets, cx, cz, half, size }) {
       g.save(); g.transform(dx / l, dy / l, -dy / l, dx / l, p[0], p[1]); g.globalCompositeOperation = 'multiply'; g.fillStyle = '#ff0'; g.fillRect(reach * m, -w / 2 * m, 4.6 * m, w * m); g.globalCompositeOperation = 'lighten'; g.fillStyle = '#00f'; for (let s = -w / 2 + 0.5; s < w / 2 - 0.6; s += 1.1) g.fillRect((reach + 0.8) * m, s * m, 3 * m, 0.55 * m); g.restore();
     }
   }
+  // Tram tracks: a paved bed, and no other paint across it. The rails are too thin for this picture, see `railVert`
+  g.lineCap = 'butt'; for (const [mode, style, wide] of [['lighten', '#0f0', 3.6], ['multiply', '#ff0', 2.6]]) { g.globalCompositeOperation = mode; g.strokeStyle = style; g.lineWidth = wide * m; for (const t of tracks) { g.beginPath(); for (const [x, z] of t) g.lineTo((x + half) * k, (z + half) * k); g.stroke(); } }
   return c.transferToImageBitmap();
 }
 if (typeof WorkerGlobalScope !== 'undefined') onmessage = async e => {

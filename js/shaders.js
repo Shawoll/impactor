@@ -1392,6 +1392,55 @@ void main(){
   if (vPart < 0.5 && abs(vO.x) > nose - 0.05 && z > 0.44 && vO.y > mix(0.52, 0.62, uVan) && vO.y < mix(0.84, 0.95, uVan)) { float on = dusk * (1.0 - vHurt) * uCarOn.y * vLamps; col = vO.x > 0.0 ? col * 0.4 + vec3(0.3) * day + on * vec3(5.0, 4.5, 3.6) : vec3(0.2, 0.012, 0.01) * (0.2 + day) + on * vec3(2.2, 0.06, 0.03); }
   outColor = vec4(col, 1.0);
 }`;
+/** A piece of a tram (`tramShape` in cars.js), at any distance; far away it grows wider so that it can still be seen. iSeed: 2 and more without headlamps, 4 and more with the pantograph. */
+export const tramVert = SURFACE + CAR_ROAD + /* glsl */`
+in float aPart; uniform vec2 uCarOn; uniform float uPx, uNight; out vec3 vN, vW, vO; flat out float vHurt, vPart, vRear;
+void main(){
+  float r = length(iCar.xy), hit = hurt(r), luck = fract(sin(dot(iCar.xy, vec2(127.1, 311.7)) * 9.0) * 437.5), part = floor(aPart + 0.5);
+  float keep = uCarOn.x * step(1.1, craterNear(iCar.xy)) * (part > 3.5 ? step(3.5, iSeed) : 1.0), low = roadAt(iCar.xy, 0.0), px = length((viewMatrix * vec4(onSphere(iCar.xy, low), 1.0)).xyz) / uPx;
+  float grow = max(1.0, mix(0.9, 1.4, uNight) * px / 0.0025); keep *= 1.0 - smoothstep(6.0, mix(8.0, 11.0, uNight), grow);
+  float yaw = hit * (luck - 0.5) * 0.9, roll = hit * (luck > 0.6 ? 1.45 : luck < 0.3 ? -1.45 : 0.06), cy = cos(yaw), sy = sin(yaw), cr = cos(roll), sr = sin(roll);
+  vec3 q = position * 0.001 * vec3(1.0, min(grow, 3.0), grow); q.y -= 0.0012; q = vec3(q.x, q.y * cr - q.z * sr, q.y * sr + q.z * cr); q.y += 0.0012; vec2 f = vec2(iCar.z * cy - iCar.w * sy, iCar.z * sy + iCar.w * cy);
+  vec3 m = vec3(normal.x, normal.y * cr - normal.z * sr, normal.y * sr + normal.z * cr); vN = vec3(m.x * f.x - m.z * f.y, m.y, m.x * f.y + m.z * f.x); vO = position; vPart = part; vRear = step(1.5, iSeed);
+  vec2 p = iCar.xy + (thrown(r, hit) - iCar.xy) * 0.25; float slope = (roadAt(p + f * 0.003, 0.003) - roadAt(p - f * 0.003, -0.003)) / 0.006 * (1.0 - hit);
+  vW = onSphere(p + vec2(q.x * f.x - q.z * f.y, q.x * f.y + q.z * f.x), roadAt(p, 0.0) + 0.00006 + q.y + q.x * slope); vHurt = hit;
+  gl_Position = keep > 0.02 ? projectionMatrix * viewMatrix * vec4(vW, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+export const tramFrag = /* glsl */`
+precision highp float;` + CONST + LIGHTING + /* glsl */`
+uniform vec2 uCarOn; uniform float uCab; in vec3 vN, vW, vO; flat in float vHurt, vPart, vRear; out vec4 outColor;
+void main(){
+  vec3 n = normalize(vN), v = normalize(cameraPosition - vW); float day = smoothstep(-0.14, 0.35, uSun.y), dusk = smoothstep(0.12, -0.02, uSun.y), side = step(0.7, abs(vO.z)) * step(vPart, 0.5), gloss = 0.35, lit = 0.0, w = fwidth(vO.x) + fwidth(vO.y);
+  vec3 red = vec3(0.6, 0.03, 0.024), c = red; if (vO.y < 0.62) c = vec3(0.4, 0.39, 0.37); if (vO.y < 0.34) c = vec3(0.03); if (vPart < 0.5 && n.y > 0.8) c = vec3(0.3);
+  if (vPart > 2.5) { c = vec3(0.16, 0.165, 0.17); gloss = 0.1; } else if (vPart > 1.5) { c = vec3(0.025) * (0.6 + 0.8 * step(0.5, fract(vO.y * 7.0 + vO.x * 9.0))); gloss = 0.0; }
+  bool pane = vPart > 0.5 && vPart < 1.5 && vO.y > 1.25 && vO.y < 3.1;
+  if (side > 0.5) {      // a dark band of windows, and a pair of doors that reach down to the floor
+    float door = abs(vO.x + 0.6 * uCab) - 0.72, band = step(1.35, vO.y) * step(vO.y, 2.65), post = min(abs(fract((vO.x + 0.6 * uCab) / 1.44) - 0.5) * 1.44, abs(vO.x + 0.6 * uCab));
+    if (band > 0.5 || door < 0.0 && vO.y > 0.42 && vO.y < 2.65) { pane = post > 0.05; c = vec3(0.02); }
+  }
+  if (pane) { c = vec3(0.012, 0.015, 0.018); gloss = 1.0; lit = vPart > 0.5 ? 0.12 : 1.0; }
+  if (side > 0.5) { float far = smoothstep(0.35, 1.2, w); c = mix(c, red * 0.7, far); lit = mix(lit, 0.45, far); gloss = mix(gloss, 0.45, far); }      // from afar only the mean of it
+  c = mix(c, vec3(0.05, 0.04, 0.035), vHurt * 0.6); vec3 sun = sunTint(uSun.y) * 3.1 * sunShadow(vW, n, 0.3) * (1.0 - 0.75 * uDust), col = c * (sun * max(dot(n, uSun), 0.0) + vec3(0.24, 0.36, 0.56) * (0.6 + 0.4 * n.y) * day + moonLight(n) + flashLight(vW, n));
+  vec3 rf = reflect(-v, n), env = mix(vec3(0.12, 0.12, 0.11), mix(vec3(0.5, 0.55, 0.58), vec3(0.13, 0.24, 0.46), smoothstep(0.0, 0.6, rf.y)), smoothstep(-0.1, 0.08, rf.y)) * day * (1.0 - 0.6 * uDust); float fr = 0.05 + 0.95 * pow(1.0 - max(dot(n, v), 0.0), 5.0), live = dusk * (1.0 - vHurt) * uCarOn.y;
+  col += (env * fr + sun * 1.4 * pow(max(dot(rf, uSun), 0.0), 90.0)) * gloss * (1.0 - vHurt) + lit * live * vec3(0.72, 0.5, 0.26) * (0.75 + 0.25 * smoothstep(1.2, 2.6, vO.y));
+  if (uCab > 0.5 && vO.x > 2.8 && vO.y > 0.72 && vO.y < 0.98 && abs(vO.z) > 0.5) col = vRear > 0.5 ? vec3(0.2, 0.012, 0.01) * (0.2 + day) + live * vec3(2.2, 0.06, 0.03) : col * 0.4 + vec3(0.3) * day + live * vec3(5.0, 4.5, 3.6);
+  outColor = vec4(col, 1.0);
+}`;
+/** Tram rails on the ground, seen from close by. aRail: direction to the right, how far the rail lies that way (km), and which edge of it this is. Never thinner than a pixel, but fainter instead. */
+export const railVert = SURFACE + /* glsl */`
+in vec4 aRail; uniform float uPx; out vec3 vW; flat out float vR; out float vA;
+void main(){
+  vec2 p = position.xz + aRail.xy * aRail.z; float h = max(baseHeight(p), 0.0) * uExag, px = length((viewMatrix * vec4(onSphere(p, h), 1.0)).xyz) / uPx, wide = max(0.00007, px * 1.2);
+  vR = length(p); vA = 0.00007 / wide * step(1.1, craterNear(p)); p += aRail.xy * aRail.w * wide * 0.5; vW = onSphere(p, h + 0.00005);
+  gl_Position = vA > 0.05 ? projectionMatrix * viewMatrix * vec4(vW, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+export const railFrag = /* glsl */`
+precision highp float;` + CONST + LIGHTING + /* glsl */`
+in vec3 vW; flat in float vR; in float vA; out vec4 outColor;
+void main(){
+  vec3 n = normalize(vW + vec3(0.0, R, 0.0)), v = normalize(cameraPosition - vW), rf = reflect(-v, n); float day = smoothstep(-0.14, 0.35, uSun.y), sh = sunShadow(vW, n, 0.1), past = uShockR > 0.0 ? smoothstep(vR, vR + 0.1, uShockR) : 0.0;
+  vec3 sun = sunTint(uSun.y) * 3.1 * sh * (1.0 - 0.75 * uDust); outColor = vec4(vec3(0.27, 0.265, 0.255) * (sun * max(dot(n, uSun), 0.0) + vec3(0.24, 0.36, 0.56) * day + moonLight(n)) + (vec3(0.2, 0.24, 0.28) * day + sun * pow(max(dot(rf, uSun), 0.0), 30.0)) * 0.3, vA * (1.0 - 0.85 * past));
+}`;
 /** What a near car does to the road: its shadow, and at night the light of its lamps. A strip that follows the slope, blended over the ground. */
 export const carGroundVert = SURFACE + CAR_ROAD + /* glsl */`
 uniform vec2 uCarOn; out vec2 vQ, vF; out vec3 vW; flat out float vVan, vLamps;
@@ -1401,11 +1450,12 @@ void main(){
 }`;
 export const carGroundFrag = /* glsl */`
 precision highp float;` + CONST + LIGHTING + /* glsl */`
-uniform vec2 uCarOn; in vec2 vQ, vF; in vec3 vW; flat in float vVan, vLamps; out vec4 outColor;
+uniform vec2 uCarOn; uniform float uTram; in vec2 vQ, vF; in vec3 vW; flat in float vVan, vLamps; out vec4 outColor;
 float under(vec2 q, vec2 h, float soft){ vec2 e = smoothstep(h + soft, h - soft, abs(q)); return e.x * e.y; }
 void main(){
   vec2 h = mix(vec2(2.1, 0.85), vec2(2.85, 0.98), vVan), toSun = vec2(dot(uSun.xz, vF), dot(uSun.xz, vec2(-vF.y, vF.x))) / max(uSun.y, 0.25); float tall = mix(0.55, 1.25, vVan), day = smoothstep(-0.02, 0.12, uSun.y);
   float thrown = max(under(vQ + toSun * tall * 0.5, h, 0.2), max(under(vQ + toSun * tall, h * 0.97, 0.25), under(vQ + toSun * tall * 1.9, h * vec2(mix(0.5, 0.96, vVan), 0.8), 0.3))) * day * sunShadow(vW, vec3(0.0, 1.0, 0.0), 0.1);
+  if (uTram > 0.5) { h = vec2(3.25, 1.25); thrown = 0.0; for (int i = 1; i < 7; i++) thrown = max(thrown, under(vQ + toSun * 3.4 * float(i) / 6.0, h, 0.12)); thrown *= day * sunShadow(vW, vec3(0.0, 1.0, 0.0), 0.1); }
   float a = max(thrown * 0.72, under(vQ, h - 0.1, 0.35) * 0.8), dusk = smoothstep(0.12, -0.02, uSun.y) * uCarOn.y * vLamps, ahead = vQ.x - h.x; vec3 beam = vec3(0.0);
   if (dusk > 0.0 && ahead > 0.0) beam = vec3(0.2, 0.175, 0.13) * dusk * smoothstep(0.0, 2.0, ahead) * smoothstep(15.0, 4.0, ahead) * smoothstep(0.9 + ahead * 0.16, 0.2, abs(abs(vQ.y) - 0.55));
   if (a < 0.004 && beam.r < 0.001) discard; outColor = vec4(beam, a);
