@@ -91,7 +91,8 @@ body:is([data-mode=arrive], [data-mode=launch], [data-mode=flyby]) #caption { bo
 #versus h2 { font: 520 27px/1.1 Anybody, sans-serif; font-stretch: 88%; }
 #versus dl { display: grid; grid-template-columns: auto 1fr; gap: 1px 16px; margin-top: 9px; font-size: 14.5px; } #versus dt { color: #c4cccf; } #versus dt i { display: inline-block; width: 9px; height: 9px; margin-right: 7px; background: var(--c); border-radius: 50%; } #versus dd { margin: 0; font-weight: 560; }
 body[data-mode=compare] .shade { background: linear-gradient(to top, rgb(4 7 11 / .94), rgb(4 7 11 / .72) 300px, transparent 520px), linear-gradient(to bottom, rgb(4 7 11 / .5), transparent 110px); }
-body[data-mode=street] .shade { background: linear-gradient(to top, rgb(4 7 11 / .86), rgb(4 7 11 / .5) 150px, transparent 270px), linear-gradient(to bottom, rgb(4 7 11 / .4), transparent 90px); }
+body:is([data-mode=street], [data-mode=after]) :is(.tools, .figure, .ruler, #farBox), body[data-mode=aim] :is(.tools, .find) { --iron: #d3d9da; text-shadow: 0 1px 6px rgb(4 7 11 / .85), 0 0 2px rgb(4 7 11 / .6); }   /* readable over pale dust, sky and green land too */
+body:is([data-mode=street], [data-mode=after]) .shade { background: linear-gradient(to top, rgb(4 7 11 / .86), rgb(4 7 11 / .5) 150px, transparent 270px), linear-gradient(to bottom, rgb(4 7 11 / .6), transparent 110px); }
 body:not([data-mode=street]) #farBox, body[data-mode=street] :is(#look, #versusStart), body[data-mode=compare] :is(#look, #stand, #versusStart, #later), body[data-mode=street] #later, body[data-mode=after] :is(#look, #stand, #versusStart) { display: none; }
 #farBox { flex: 0 1 280px; font-size: 14px; color: var(--iron); } #farBox output { color: var(--nickel); margin-left: 4px; } #farBox input { display: block; width: 100%; accent-color: var(--olivine); margin: 8px 0 0; height: 16px; }
 .note button, #probe button { color: var(--olivine); text-decoration: underline; text-underline-offset: 4px; }
@@ -121,8 +122,8 @@ body:is([data-mode=globe], [data-mode=loading], [data-mode=fall], [data-mode=pat
 .ruler input::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: 1px; background: linear-gradient(140deg, #e9dd86 0 38%, #cdbf5e 38% 66%, #9c8f3c 66%); clip-path: var(--stone); }
 .ruler input[type=range]::-moz-range-thumb { width: 28px; height: 28px; border: 0; border-radius: 0; background: linear-gradient(140deg, #e9dd86 0 38%, #cdbf5e 38% 66%, #9c8f3c 66%); clip-path: var(--stone); }
 .marks { position: absolute; left: 14px; right: 14px; top: 15px; height: 0; }
-.marks > * { position: absolute; top: 0; padding-top: 16px; font-size: 13px; line-height: 1.2; color: var(--iron); transform: translateX(-50%); white-space: nowrap; text-align: center; }
-.marks > *::before { content: ""; position: absolute; left: 50%; top: 0; height: 12px; border-left: 2px solid currentColor; }
+.marks > * { position: absolute; top: 0; padding-top: 16px; font-size: 13px; line-height: 1.2; color: var(--iron); transform: translateX(calc(-50% + var(--nudge, 0px))); white-space: nowrap; text-align: center; }
+.marks > *::before { content: ""; position: absolute; left: calc(50% - var(--nudge, 0px)); top: 0; height: 12px; border-left: 2px solid currentColor; }
 .marks > *:hover { color: var(--nickel); }
 .marks button b { font-weight: 500; color: var(--nickel); display: block; }
 
@@ -147,7 +148,7 @@ body:not([data-mode=impact], [data-mode=street], [data-mode=compare], [data-mode
 body:is([data-mode=fall], [data-mode=arrive], [data-mode=launch]) header > :not(h1), body:is([data-mode=fall], [data-mode=arrive], [data-mode=launch]) .tools { opacity: 0; pointer-events: none; }
 body:is([data-mode=path], [data-mode=mission], [data-mode=flyby], [data-mode=after]) .tools :not(#sound, #about) { display: none; }
 body:is([data-mode=fall], [data-mode=path], [data-mode=mission], [data-mode=flyby]) .shade { opacity: 0; }
-body:is([data-mode=arrive], [data-mode=launch], [data-mode=after]) .shade { background: linear-gradient(to top, rgb(4 7 11 / .8), transparent 260px); }
+body:is([data-mode=arrive], [data-mode=launch]) .shade { background: linear-gradient(to top, rgb(4 7 11 / .8), transparent 260px); }
 
 #report { position: fixed; right: var(--edge); top: 66px; width: 326px; max-height: calc(100vh - 222px); overflow: auto; padding: 20px 22px 18px; background: var(--plate); scrollbar-width: thin; }
 #report h2 { font: 560 27px/1.06 Anybody, sans-serif; font-stretch: 88%; text-wrap: balance; }
@@ -265,6 +266,7 @@ dialog form { margin-top: 24px; display: flex; }
   #report { left: 0; right: 0; width: auto; top: auto; bottom: calc(var(--dock, 268px) + 24px); max-height: 30vh; padding: 14px 16px; }
   #report h2 { font-size: 22px; } #report .toll strong { font-size: 26px; }
   .shade { background: linear-gradient(to top, rgb(4 7 11 / .94), rgb(4 7 11 / .7) 230px, transparent 380px), linear-gradient(to bottom, rgb(4 7 11 / .7), transparent 170px); }
+  body:is([data-mode=street], [data-mode=after]) .shade { background: linear-gradient(to top, rgb(4 7 11 / .9), rgb(4 7 11 / .7) var(--dock, 268px), transparent calc(var(--dock, 268px) + 100px)), linear-gradient(to bottom, rgb(4 7 11 / .6), transparent 110px); }
 }
 @media (max-height: 860px) and (min-width: 721px) { .lead { margin-top: 18px; font-size: 36px; } .find { margin-top: 14px; } #places { margin-top: 16px; } body[data-mode=globe] #places button { font-size: 16px; padding: 3px 0; } #stories { margin-top: 14px; } #stories button { padding: 2px 0; } }
 @media (max-height: 640px) and (min-width: 721px) { #stories { display: none; } #report { max-height: calc(100vh - 210px); } .lead { font-size: 28px; margin-top: 14px; } #places { margin-top: 12px; } #places button { font-size: 15px; padding: 3px 0; } }

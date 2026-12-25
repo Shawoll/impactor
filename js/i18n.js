@@ -13,7 +13,7 @@ export function setLang(l) {
 /** Translate a sentence and fill in its {blanks}. */
 export function t(s, v) {
   let q = s; if (sk && s) { q = SK[s]; if (q === undefined) { if (/[a-z]/i.test(s)) missing.add(s); q = s; } }
-  return v ? q.replace(/\{(\w+)\}/g, (_, k) => v[k]) : q;
+  return v ? q.replace(/\{(\w+)\}/g, (_, k) => v[k]).replace(/(\d) (km\/h)/g, '$1\u00a0$2') : q;
 }
 
 // ---- Numbers ----

@@ -55,8 +55,16 @@ let world, pop, sim = null, u = 0, playing = false, showZones = true, busy = fal
 const mode = m => { body.dataset.mode = m; insets(); };
 const say = t => { $('status').textContent = t; };
 
+/** Keeps the names on the rulers inside the screen; the tick stays where it belongs. */
+function fitMarks() {
+  for (const b of document.querySelectorAll('.marks > *')) {
+    const w = b.offsetWidth, x = b.parentNode.getBoundingClientRect().left + b.offsetLeft; if (!w) continue;
+    const edge = innerWidth > 720 ? 28 : 16; b.style.setProperty('--nudge', `${Math.round(Math.max(edge - (x - w / 2), 0) + Math.min(innerWidth - edge - (x + w / 2), 0))}px`);
+  }
+}
+
 function insets() {
-  if (!world) return;
+  if (!world) return; fitMarks();
   const wide = innerWidth > 1080, m = body.dataset.mode, dock = document.querySelector('.dock').offsetHeight;
   document.documentElement.style.setProperty('--dock', `${dock}px`);   // panels on phones stand on top of the buttons, however many rows those take
   world.inset = { left: m === 'globe' ? (wide ? 330 : 0) : 0, right: ['impact', 'aim', 'path', 'mission', 'after'].includes(m) && innerWidth > 720 ? 330 : 0, bottom: m === 'globe' ? (wide ? 0 : -innerHeight * (innerWidth > 720 ? 0.34 : 0.5)) : m === 'aim' || m === 'impact' || m === 'after' ? (wide ? 110 : 200) : 0 };
@@ -194,7 +202,7 @@ function timeline(fx) {
   if (sim.airburst) add(sim.shockArrival(1), time(sim.shockArrival(1)), t('Blast reaches the ground'));
   for (const k of ['collapse', 'flattened', 'windows']) if (z[k]) add(sim.shockArrival(z[k] * 1000), time(sim.shockArrival(z[k] * 1000)), t('Blast at {km}', { km: dist(z[k] * 1000) }));
   if (sim.crater) add(fx.Tc * 1.6, time(fx.Tc * 1.6), t('Crater has formed'));
-  $('timeMarks').innerHTML = ev.map(e => `<button type="button" style="left:${e[0] * 100}%" data-u="${e[0]}"><b>${e[1]}</b>${e[2]}</button>`).join('');
+  $('timeMarks').innerHTML = ev.map(e => `<button type="button" style="left:${e[0] * 100}%" data-u="${e[0]}"><b>${e[1]}</b>${e[2]}</button>`).join(''); fitMarks();
 }
 const one = x => { const q = x.toFixed(1); return sk ? q.replace('.', ',') : q; };
 function showTime(T = at(u), k = u) {
@@ -290,7 +298,7 @@ function schedule(km) {
   for (const [e] of ev.slice(1)) { const gap = e - T; if (gap <= 0) continue; if (gap < 9) go(gap, gap); else { go(4.5, 4.5); go(3, gap - 6); go(1.5, 1.5); } }
   go(13, 13); street = { knots, ev, length: play, p: 0, km, m, M, p0: p, tq, ta, burn: A.burn(m), last: -1 };
   const wide = innerWidth > 720, marks = []; for (const [e, w] of ev) { const x = playAt(e) / play; if (marks.every(q => Math.abs(q[0] - x) > (wide ? 0.1 : 0.3))) marks.push([x, e, w]); }
-  $('timeMarks').innerHTML = marks.map(q => `<button type="button" style="left:${q[0] * 100}%" data-u="${Math.max(0, q[0] - 0.012)}"><b>${q[1] ? time(q[1]) : '0 s'}</b>${q[2]}</button>`).join('');
+  $('timeMarks').innerHTML = marks.map(q => `<button type="button" style="left:${q[0] * 100}%" data-u="${Math.max(0, q[0] - 0.012)}"><b>${q[1] ? time(q[1]) : '0 s'}</b>${q[2]}</button>`).join(''); fitMarks();
 }
 const bend = (k, x, a, b) => { let i = 1; while (i < k.length - 1 && k[i][a] < x) i++; const p = k[i - 1], q = k[i]; return p[b] + (q[b] - p[b]) * clamp((x - p[a]) / (q[a] - p[a] || 1)); };
 const playAt = t => bend(street.knots, t, 1, 0), timeAt = p => bend(street.knots, p, 0, 1);
