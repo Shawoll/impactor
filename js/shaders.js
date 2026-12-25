@@ -9,7 +9,7 @@ const CONST = /* glsl */`
 /** Height field shared by the ground, the buildings and the shadow pass. */
 export const SURFACE = CONST + /* glsl */`
 uniform mat3 uGeo;
-uniform sampler2D uHG, uH0, uH1, uH2, uN, uWater;
+uniform sampler2D uHG, uH0, uH1, uH2, uN, uWater; uniform float uTide;
 uniform vec3 uPatch;        // opacity of the 16, 160 and 1600 km patches
 uniform float uExag, uBase;
 uniform vec4 uCr;           // crater radius, depth, rim height, growth
@@ -110,7 +110,7 @@ float surfaceHeight(vec2 p, out float water, out float x){
   x = craterX(p);
   float dug = craterHeight(p, h, x);
   float wet = smoothstep(0.0005, -0.003, h), near = patchW(p - uP0, 16.0) * uPatch.x;
-  if (near > 0.0) wet = mix(wet, step(0.5, textureLod(uWater, 0.5 + (p - uP0) / 32.0, 0.0).r) * step(h, 0.012), near);
+  if (near > 0.0) wet = mix(wet, step(0.5, textureLod(uWater, 0.5 + (p - uP0) / 32.0, 0.0).r) * step(h, uTide), near);
   water = wet * (uCav.x > 0.0 || uWave.x > 0.0 ? 1.0 : smoothstep(1.0, 1.25, x));
   float rr = length(p), sea = seaSurface(rr);
   gFlood = 0.0;

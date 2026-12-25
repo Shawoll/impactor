@@ -18,9 +18,9 @@ export async function loadImage(renderer, path, { srgb = true, repeatX = false, 
 }
 
 /** A height field from the background thread (or made here) as one filterable texture. */
-export function heightTexture({ km, w, h, tex }, wrap = false) {
+export function heightTexture({ km, w, h, tex, tide }, wrap = false) {
   const t = new T.DataTexture(tex, w, h, T.RGFormat, tex instanceof Float32Array ? T.FloatType : T.HalfFloatType);
-  t.minFilter = t.magFilter = T.LinearFilter; t.wrapS = wrap ? T.RepeatWrapping : T.ClampToEdgeWrapping; t.needsUpdate = true; t.userData = { km, w, h };
+  t.minFilter = t.magFilter = T.LinearFilter; t.wrapS = wrap ? T.RepeatWrapping : T.ClampToEdgeWrapping; t.needsUpdate = true; t.userData = { km, w, h, tide };
   return t;
 }
 

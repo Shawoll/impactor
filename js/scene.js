@@ -83,7 +83,7 @@ export class World {
     const u = v => ({ value: v });
     this.U = {
       uGeo: u(new T.Matrix3()), uHG: u(flat), uH0: u(flat), uH1: u(flat), uH2: u(flat), uN: u(blank), uVol: u(null),
-      uDayG: u(blank), uNightT: u(blank), uNight: u(0), uP0: u(new T.Vector2()), uSt: u(blank), uStC: u(new T.Vector4(0, 0, 1, 0)), uSd: u(blank), uSdC: u(new T.Vector4(0, 0, 1, 0)), uCarNear: u(0), uRuins: u(new T.Vector2()), uShift: u(new T.Vector2()), uCarMove: u(0), uShadowK: u(V(0, 0.0023, 1 / 4096)), uObsOn: u(0), uObsM: u(new T.Matrix3()), uObsP: u(new T.Vector2()), uPin: u(V(0, 0, 0)), uTreeC: u(V(0, 0, 2.6)), uGust: u(0), uSear: u(0), uAspect: u(1),
+      uDayG: u(blank), uNightT: u(blank), uNight: u(0), uP0: u(new T.Vector2()), uTide: u(0.012), uSt: u(blank), uStC: u(new T.Vector4(0, 0, 1, 0)), uSd: u(blank), uSdC: u(new T.Vector4(0, 0, 1, 0)), uCarNear: u(0), uRuins: u(new T.Vector2()), uShift: u(new T.Vector2()), uCarMove: u(0), uShadowK: u(V(0, 0.0023, 1 / 4096)), uObsOn: u(0), uObsM: u(new T.Matrix3()), uObsP: u(new T.Vector2()), uPin: u(V(0, 0, 0)), uTreeC: u(V(0, 0, 2.6)), uGust: u(0), uSear: u(0), uAspect: u(1),
       uClouds: u(blank), uC0: u(blank), uC1: u(blank), uC2: u(blank), uWater: u(blank),
       uPatch: u(V(0, 0, 0)), uExag: u(1), uBase: u(0), uCr: u(new T.Vector4()), uComplex: u(0), uSeed: u(new T.Vector4()), uTown: u(new T.Vector2(0.3, 0)), uForm: u(new T.Vector4(4, 0, 0, 0)), uBreach: u(new T.Vector4(1, 0, 0, 0)), uLand: u(new T.Vector4()), uLake: u(new T.Vector4(-1e3, 0, 0.6, 0)), uWave: u(new T.Vector4(0, 0, 1, 1)), uCav: u(new T.Vector2()),
       uSun: u(this.sun), uAst: u(new T.Vector4()), uFlashPos: u(new T.Vector4(0, 1, 0, 1)), uFlashCol: u(V(0, 0, 0)),
@@ -452,6 +452,7 @@ export class World {
     [U.uC0.value, U.uC1.value, U.uC2.value] = d.c; [U.uH0.value, U.uH1.value, U.uH2.value] = d.h; U.uWater.value = d.water; const [a, b] = d.shift ?? [0, 0], far = Math.hypot(a, b) > 1.2; U.uShift.value.set(a, b); U.uP0.value.set(-a, -b);
     if (!this.obs) U.uTreeC.value.set(far ? 0 : -a, far ? 0 : -b, 2.6);      // for a small move the trees stay where they were
     if (n) { U.uC0.value = n.c; U.uH0.value = n.h; U.uWater.value = n.water; U.uP0.value.set(n.x, n.z); }
+    U.uTide.value = U.uH0.value.userData?.tide ?? 0.012;
     const { lat, lon } = (d.home ?? d).loc, st = styleOf(lat, lon); U.uTown.value.set(st.paint, st.sand); U.uBase.value = Math.max(0, d.base); this.bindStreets();
     this.levels = [0, 1, 2].map(l => d.levels.includes(l) || (l === 0 && n) ? 1 : 0);
   }
