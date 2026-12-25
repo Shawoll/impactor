@@ -1,5 +1,5 @@
 // Turns plain footprints into something that reads as a city: setbacks, roof plant, spires, gabled houses. Bridges and landmarks: structures.js.
-import { structures, both } from './structures.js';
+import { structures, both, shifted } from './structures.js';
 import { spared } from './landmarks.js';
 const hash = (x, z, k = 0) => { const s = Math.sin(x * 9170.1 + z * 31171.7 + k * 74.7) * 43758.5453; return s - Math.floor(s); };
 export const KIND = { block: 0, house: 1, bridge: 2, roof: 3, trim: 4 };
@@ -83,7 +83,7 @@ export function moved({ boxes, houses, ruins, works, cuts }, x, z) {
   for (let i = 0; i < r.n; i++) { far[i] = Math.hypot(r.iPos[i * 2], r.iPos[i * 2 + 1]); order[i] = i; } order.sort((a, b) => far[a] - far[b]);
   for (const k in FIELDS) { const s = FIELDS[k], a = out[k] = new Float32Array(r.n * s); order.forEach((from, i) => { for (let j = 0; j < s; j++) a[i * s + j] = r[k][from * s + j]; }); }
   order.forEach((from, i) => { to[r.iRuin[from]] = i; out.iRuin[i] = i; }); const number = p => ({ ...p, iRuin: p.iRuin.map(v => v < NONE ? to[v] : v) });
-  return { boxes: number(shift(boxes)), houses: number(shift(houses)), ruins: out, works: works && shift(works), cuts };
+  return { boxes: number(shift(boxes)), houses: number(shift(houses)), ruins: out, works: works && { ...shift(works), decks: shifted(works.decks, x, z) }, cuts };
 }
 /** Two cities in one. Both keep their order, big buildings first, because distant views stop early. */
 export function joined(a, b) {

@@ -9,6 +9,7 @@ import { LOCATIONS } from './locations.js';
 import { Live } from './live.js';
 import { spared } from './landmarks.js';
 import { SHARES, dress, joined, moved, roofOf, styleOf } from './city.js';
+import { shifted, unknown } from './structures.js';
 import { ruinShape } from './ruins.js';
 import { toLatLon, toLocal } from './geo.js';
 import { windSpeed } from './physics.js';
@@ -175,13 +176,13 @@ export class World {
       const m = this.add(g, this.mat(pre + G.nearTreeVert, withShadow(G.nearTreeFrag), { side: T.DoubleSide }, { uNear: { value: 0 }, uSway: { value: this.reduced ? 0 : 1 } }, T.RawShaderMaterial), -2); m.visible = false; return m;
     });
 
-    this.traffic = new Traffic(this.tier ? 10000 : 3200); const cg = new T.InstancedBufferGeometry(), n0 = BOX.pos.length, body = new Float32Array(n0 * 2), bn = new Float32Array(n0 * 2), at = n0 / 3;
+    this.traffic = new Traffic(this.tier ? 10000 : 3200, this.tier ? 1600 : 500); const cg = new T.InstancedBufferGeometry(), n0 = BOX.pos.length, body = new Float32Array(n0 * 2), bn = new Float32Array(n0 * 2), at = n0 / 3;
     BOX.pos.forEach((v, i) => { const y = i % 3 === 1; body[i] = y ? v * 0.6 : v; body[n0 + i] = y ? 0.61 + v * 0.39 : v; }); bn.set(BOX.nor); bn.set(BOX.nor, n0);
     cg.setIndex([...BOX.ix, ...BOX.ix.map(i => i + at)]); cg.setAttribute('position', new T.BufferAttribute(body, 3)); cg.setAttribute('normal', new T.BufferAttribute(bn, 3));
-    cg.setAttribute('iCar', this.carPos = new T.InstancedBufferAttribute(this.traffic.pos, 4).setUsage(35048 /* gl.DYNAMIC_DRAW */)); cg.setAttribute('iSeed', new T.InstancedBufferAttribute(new Float32Array(this.traffic.max).map(mulberry(31)), 1));
+    cg.setAttribute('iCar', this.carPos = new T.InstancedBufferAttribute(this.traffic.pos, 4).setUsage(35048 /* gl.DYNAMIC_DRAW */)); cg.setAttribute('iDeck', this.carDeck = new T.InstancedBufferAttribute(this.traffic.deck, 4).setUsage(35048)); cg.setAttribute('iSeed', new T.InstancedBufferAttribute(new Float32Array(this.traffic.max).map(mulberry(31)), 1));
     this.cars = this.add(cg, this.mat(G.carVert, G.carFrag, {}, { uPx: { value: 1 }, uCarOn: { value: new T.Vector2(1, 1) } })); this.cars.visible = false;
     // The nearest cars once more, in detail, and what each does to the road under it
-    const some = (shape, max) => { const g = new T.InstancedBufferGeometry(); for (const [n, a, w] of shape) g.setAttribute(n, new T.BufferAttribute(a, w)); g.setAttribute('iCar', new T.InstancedBufferAttribute(new Float32Array(max * 4), 4).setUsage(35048)); g.setAttribute('iSeed', new T.InstancedBufferAttribute(new Float32Array(max), 1).setUsage(35048)); g.instanceCount = 0; return g; };
+    const some = (shape, max) => { const g = new T.InstancedBufferGeometry(); for (const [n, a, w] of shape) g.setAttribute(n, new T.BufferAttribute(a, w)); for (const n of ['iCar', 'iDeck']) g.setAttribute(n, new T.InstancedBufferAttribute(new Float32Array(max * 4), 4).setUsage(35048)); g.setAttribute('iSeed', new T.InstancedBufferAttribute(new Float32Array(max), 1).setUsage(35048)); g.instanceCount = 0; return g; };
     this.nearCars = [carShape(), vanShape()].map((s, i) => this.add(some([['position', s.position, 3], ['normal', s.normal, 3], ['aPart', s.part, 1]], 400), this.mat(G.nearCarVert, G.nearCarFrag, {}, { uVan: { value: i }, uCarOn: this.cars.material.uniforms.uCarOn })));
     const strip = [], X = [-6, -2, 2, 6, 11, 18]; for (let i = 1; i < X.length; i++) for (const [x, z] of [[X[i - 1], -5], [X[i - 1], 5], [X[i], 5], [X[i - 1], -5], [X[i], 5], [X[i], -5]]) strip.push(x, 0, z);
     this.nearCars.push(this.add(some([['position', new Float32Array(strip), 3]], 800), this.mat(G.carGroundVert, G.carGroundFrag, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16, blending: 5, blendSrc: 201, blendDst: 205 }, { uCarOn: this.cars.material.uniforms.uCarOn }), 1));      // 5, 201, 205: custom blending, light added and ground darkened by alpha
@@ -339,7 +340,7 @@ export class World {
   async widen(home, d, settle) {
     await home.later; if (d.gone) return; if (home.pack && !d.gpu) settle();
     const [x, z] = d.shift, { lat, lon } = home.loc, c = await this.live.city({ lat0: lat, lon0: lon, cx: x, cz: z, reach: 4.4, cap: 42000 }); if (d.gone || home.gone) return;
-    const news = c.buildings.filter(b => !this.knows(home, b.x, b.z)), bridges = c.bridges.filter(b => !this.knows(home, ...b.line[0]));
+    const news = c.buildings.filter(b => !this.knows(home, b.x, b.z)), bridges = unknown(c.bridges.filter(b => !this.knows(home, ...b.line[0])), [...home.bridges, ...(home.moreBridges ?? [])]);
     if (news.length) {
       const extra = dress(news, bridges, (x, z) => this.heightAt(home, x, z), { ...styleOf(lat, lon), bare: true }); home.pack = home.pack ? joined(home.pack, extra) : extra; (home.more ??= []).push(...news); (home.moreBridges ??= []).push(...bridges);
     }
@@ -409,7 +410,7 @@ export class World {
     } catch (e) { console.warn('Street detail:', e.message); }
   }
   bindStreets() {
-    const s = this.obs?.st ?? this.place?.st, U = this.U; this.paving = s; this.traffic.use(s ? s.roads ??= roadsFrom(s.streets, s.x, s.z) : null); U.uSt.value = s?.t ?? this.blank; U.uStC.value.set(s?.x ?? 0, s?.z ?? 0, s?.half ?? 1, s?.k ?? 0);
+    const s = this.obs?.st ?? this.place?.st, U = this.U; this.paving = s; U.uSt.value = s?.t ?? this.blank; U.uStC.value.set(s?.x ?? 0, s?.z ?? 0, s?.half ?? 1, s?.k ?? 0);
     const q = this.obs?.sd; U.uSd.value = q?.t ?? this.blank; U.uSdC.value.set(q?.x ?? 0, q?.z ?? 0, q?.half ?? 1, q ? 1 : 0);
   }
 
@@ -424,11 +425,12 @@ export class World {
     const [a, b] = d.shift ?? [0, 0], { lat, lon } = (d.home ?? d).loc, move = a || b;
     const p = dress(move ? list.map(q => ({ ...q, x: q.x + a, z: q.z + b })) : list, move ? bridges.map(q => ({ ...q, line: q.line.map(p => [p[0] + a, p[1] + b]) })) : bridges, (x, z) => this.heightAt(d, x - a, z - b), styleOf(lat, lon), near && { ...near, x: near.x + a, z: near.z + b });
     if (move) for (const q of [p.boxes, p.houses, p.ruins, p.works]) if (q) for (let i = 0; i < q.n; i++) { q.iPos[i * 2] -= a; q.iPos[i * 2 + 1] -= b; }
+    if (move && p.works) p.works.decks = shifted(p.works.decks, a, b);
     if (!near) d.pack = p; return this.cityFrom(p);
   }
   /** Geometries for `this.solids`, in that order. */
   cityFrom({ boxes, houses, ruins, works, cuts }) {
-    const mesh = new T.BufferGeometry(); mesh.userData.n = works?.n ?? 0; for (const [k, n] of [['position', 3], ['normal', 3], ['iPos', 2], ['iMisc', 4], ['aUv', 3], ['aTint', 1]]) mesh.setAttribute(k, new T.BufferAttribute(works?.[k] ?? new Float32Array(n), n)); if (works) mesh.setIndex(new T.BufferAttribute(works.index, 1));
+    const mesh = new T.BufferGeometry(); mesh.userData.n = works?.n ?? 0; mesh.userData.decks = works?.decks ?? null; for (const [k, n] of [['position', 3], ['normal', 3], ['iPos', 2], ['iMisc', 4], ['aUv', 3], ['aTint', 1]]) mesh.setAttribute(k, new T.BufferAttribute(works?.[k] ?? new Float32Array(n), n)); if (works) mesh.setIndex(new T.BufferAttribute(works.index, 1));
     return [...[[boxes, BOX], [houses, HOUSE], [ruins, WRECK]].map(([p, shape], list) => {
       const g = new T.InstancedBufferGeometry(); g.userData.cuts = list < 2 ? cuts.filter((_, i) => i % 2 === list) : null; const wreck = shape === WRECK, most = Math.min(p.n, wreck ? WRECKS[this.tier] : 1e9); if (wreck) g.userData.all = p;
       g.setAttribute('position', new T.BufferAttribute(shape.pos, 3)); g.setAttribute('normal', new T.BufferAttribute(shape.nor, 3)); g.setIndex(shape.ix); if (shape.part) g.setAttribute('aPart', new T.BufferAttribute(shape.part, 3));
@@ -771,7 +773,7 @@ export class World {
       known(x, z, 2.4) ? null : this.live.city({ lat0: lat, lon0: lon, cx: X, cz: Z, reach: 2.6, cap: 26000 }).then(c => sx || sz ? { ...c, buildings: c.buildings.map(b => ({ ...b, x: b.x - sx, z: b.z - sz })), bridges: c.bridges.map(b => ({ ...b, line: b.line.map(p => [p[0] - sx, p[1] - sz]) })) } : c).catch(() => null)]);
     if (patch) o.near = { x, z, c: patch.color, h: heightTexture(await work('sea', { km: this.deepen(patch, lat, lon, X, Z, 16), n: patch.n, cell: 32 / patch.n, float: this.float })), water: patch.water ?? this.blank };
     if (city) await this.pave(o, city.streets, x, z, 3.2);
-    if (city) { o.list = o.list.concat(city.buildings.filter(b => !known(b.x, b.z))); o.bridges = o.bridges.concat(city.bridges.filter(b => !known(...b.line[0]))); }
+    if (city) { o.list = o.list.concat(city.buildings.filter(b => !known(b.x, b.z))); o.bridges = o.bridges.concat(unknown(city.bridges.filter(b => !known(...b.line[0])), o.bridges)); }
     o.list = spared(o.list.map(b => sx || sz ? { ...b, x: b.x + sx, z: b.z + sz } : b), home.loc).map(b => sx || sz ? { ...b, x: b.x - sx, z: b.z - sz } : b);
     // Stand on a roof with a view if there is one, otherwise on open ground
     let best = null, top = 0; const style = styleOf(lat, lon), ux = -x / (km || 1), uz = -z / (km || 1), roofs = [], close = o.list.filter(b => Math.hypot(b.x - x, b.z - z) < 1.6);
@@ -959,8 +961,9 @@ export class World {
     const detail = this.trees.visible && o ? NEAR[this.tier] : 0; this.trees.material.uniforms.uNear.value = detail;
     for (const m of this.nearTrees) { m.visible = detail > 0; if (detail) { m.material.uniforms.uNear.value = detail; const w = m.geometry.userData.order, last = w.findIndex(k => k >= this.trees.geometry.instanceCount); m.geometry.instanceCount = last < 0 ? w.length : last; } }
 
+    if (close && !this.aged && !this.split) { const s = this.paving; this.traffic.use(s ? s.roads ??= roadsFrom(s.streets, s.x, s.z) : null, this.hasCity ? this.works.geometry.userData.decks : null); }
     this.cars.visible = !!this.traffic.n && !this.aged && close && !this.split && U.uStC.value.w > 0.5;
-    if (this.cars.visible) { this.traffic.step(this.reduced ? 0 : dt, !(this.fx && this.simTime >= 0)); this.carPos.clearUpdateRanges(); if (this.traffic.fresh) this.traffic.fresh = false; else this.carPos.addUpdateRange(0, this.traffic.n * 4); this.carPos.needsUpdate = true; this.cars.geometry.instanceCount = this.traffic.all; this.cars.material.uniforms.uCarOn.value.y = this.fx && this.simTime >= 0 ? 0.7 : 1; }
+    if (this.cars.visible) { this.traffic.step(this.reduced ? 0 : dt, !(this.fx && this.simTime >= 0)); this.carPos.clearUpdateRanges(); this.carDeck.clearUpdateRanges(); this.carDeck.addUpdateRange(0, this.traffic.over * 4); if (this.traffic.fresh) this.traffic.fresh = false; else this.carPos.addUpdateRange(0, this.traffic.n * 4); this.carPos.needsUpdate = this.carDeck.needsUpdate = true; this.cars.geometry.instanceCount = this.traffic.all; this.cars.material.uniforms.uCarOn.value.y = this.fx && this.simTime >= 0 ? 0.7 : 1; }
     this.pickCars(this.cars.visible && o && !o.rim ? [0.12, 0.2, 0.25][this.tier] : 0);
 
     // Camera
@@ -1051,9 +1054,9 @@ export class World {
   /** Hand the cars within `reach` km of whoever stands here to the detailed meshes. */
   pickCars(reach) {
     this.U.uCarNear.value = reach; this.U.uCarMove.value = this.traffic.n; const [car, van, ground] = this.nearCars; for (const m of this.nearCars) { m.visible = reach > 0; m.geometry.instanceCount = 0; } if (!reach) return;
-    const P = this.traffic.pos, seeds = this.cars.geometry.getAttribute('iSeed').array, { x, z } = this.obs, put = (m, k) => { const g = m.geometry, n = g.instanceCount, a = g.getAttribute('iCar').array; if (n * 4 >= a.length) return; for (let j = 0; j < 4; j++) a[n * 4 + j] = P[k * 4 + j]; g.getAttribute('iSeed').array[n] = seeds[k] + (k < this.traffic.n ? 0 : 2); g.instanceCount++; };
+    const P = this.traffic.pos, D = this.traffic.deck, seeds = this.cars.geometry.getAttribute('iSeed').array, { x, z } = this.obs, put = (m, k) => { const g = m.geometry, n = g.instanceCount, a = g.getAttribute('iCar').array, d = g.getAttribute('iDeck').array; if (n * 4 >= a.length) return; for (let j = 0; j < 4; j++) { a[n * 4 + j] = P[k * 4 + j]; d[n * 4 + j] = D[k * 4 + j]; } g.getAttribute('iSeed').array[n] = seeds[k] + (k < this.traffic.n ? 0 : 2); g.instanceCount++; };
     for (let k = 0; k < this.traffic.all; k++) { const a = P[k * 4] - x, b = P[k * 4 + 1] - z; if (a * a + b * b < reach * reach) { put(seeds[k] < 0.86 ? car : van, k); put(ground, k); } }
-    for (const m of this.nearCars) for (const n of ['iCar', 'iSeed']) { const q = m.geometry.getAttribute(n); q.clearUpdateRanges(); q.addUpdateRange(0, m.geometry.instanceCount * q.itemSize); q.needsUpdate = true; }
+    for (const m of this.nearCars) for (const n of ['iCar', 'iDeck', 'iSeed']) { const q = m.geometry.getAttribute(n); q.clearUpdateRanges(); q.addUpdateRange(0, m.geometry.instanceCount * q.itemSize); q.needsUpdate = true; }
   }
 
   /** Trade detail for frame rate: resolution first, then a whole tier. Judged on medians, so one hiccup changes nothing. */

@@ -424,7 +424,7 @@ void main(){
   float spot = texture(uN, p * fs * 47.0 + 0.4).b * texture(uN, p * fs * 23.0 + uTime * 0.0015).g;
   float pulse = 0.75 + 0.5 * texture(uN, p * fs * 9.0 + vec2(uTime * 0.02, uTime * 0.013)).b;
   float core = smoothstep(0.3, 0.62, spot + (field - 0.5) * 0.3); core *= core;
-  col += mix(vec3(1.5, 0.16, 0.015), vec3(6.0, 2.1, 0.4), core) * core * 1.5 * land * burn * (1.0 - cw) * (1.0 - buried) * pulse
+  col += mix(vec3(1.5, 0.16, 0.015), vec3(6.0, 2.1, 0.4), core) * core * 1.5 * land * (1.0 - inlandWater) * burn * (1.0 - cw) * (1.0 - buried) * pulse
     * mix(1.0, smoothstep(0.42, 0.66, texture(uN, p * 0.9 + uTime * 0.003).b * 0.5 + texture(uN, p * 3.7 - uTime * 0.005).g * 0.5) * 1.2, smoothstep(120.0, 25.0, uCamDist));
   }
   if (cw > 0.0) {
@@ -495,18 +495,23 @@ void main(){
 }`;
 
 /** Real buildings: one stretched box per footprint, knocked over as the shock passes. */
-/** What the shock does to a building. Shared by the building and by the ruin that takes its place. */
-const damageBy = luck => /* glsl */`
-in vec3 position; in vec3 normal;
-in vec2 iPos; in vec3 iSize; in float iAng; in vec4 iMisc; in float iRuin;   // iMisc: ground, lift, height of the whole building, kind. iRuin: number of its ruin
-uniform float uShockR; uniform float uZone[5]; uniform float uCityOn; uniform vec2 uRuins;   // uRuins: the numbers of the first ruin drawn in detail and of the one after the last
-float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-void damage(out float r, out float rnd, out float k, out float severe, out float broken, out float keep){
-  r = length(iPos); rnd = ${luck};
+/** Has the shock broken what stands r km from ground zero? rnd: its luck, k: has the shock been here. Shared by all that is built and by the cars on bridges. */
+const SHOCKED = /* glsl */`
+uniform float uShockR; uniform float uZone[5];
+void shocked(float r, float rnd, out float k, out float severe, out float broken){
   k = uShockR > 0.0 ? smoothstep(0.0, 0.05 + uShockR * 0.02, uShockR - r - rnd * 0.03) : 0.0;
   severe = 1.0 - smoothstep(0.92, 1.12, r / max(uZone[1], 1e-4));
   float some = (1.0 - smoothstep(0.3, 1.0, (r - uZone[1]) / max(uZone[2] - uZone[1], 1e-4))) * step(rnd, 0.75);
   broken = k * max(severe, some * 0.8);
+}`;
+/** What the shock does to a building. Shared by the building and by the ruin that takes its place. */
+const damageBy = luck => SHOCKED + /* glsl */`
+in vec3 position; in vec3 normal;
+in vec2 iPos; in vec3 iSize; in float iAng; in vec4 iMisc; in float iRuin;   // iMisc: ground, lift, height of the whole building, kind. iRuin: number of its ruin
+uniform float uCityOn; uniform vec2 uRuins;   // uRuins: the numbers of the first ruin drawn in detail and of the one after the last
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void damage(out float r, out float rnd, out float k, out float severe, out float broken, out float keep){
+  r = length(iPos); rnd = ${luck}; shocked(r, rnd, k, severe, broken);
   keep = step(1.12, craterNear(iPos)) * uCityOn * (1.0 - step(rnd * 0.9 + 0.05, broken * uLand.w));   // in time the ruins go, one by one
 }`;
 const DAMAGE = damageBy('hash(floor((iPos + uShift) * 9170.0) * 0.01)');
@@ -688,8 +693,9 @@ in vec3 aUv; in float aTint;
 vec3 structure(out float broken, out float rnd, out float cut){
   float r, k, severe, keep; damage(r, rnd, k, severe, broken, keep); cut = keep / max(uCityOn, 1e-4); vec2 d = iPos / max(r, 1e-5);
   float lump = hash(floor((iPos + uShift + position.xz) * 9170.0) * 0.01 + floor(position.y * 4000.0) * 0.37);
-  bool wall = iMisc.w > 0.5 && iMisc.w < 1.5 || iMisc.w > 5.5 && iMisc.w < 6.5, pier = iMisc.w > 7.5, deck = !pier && (iMisc.w > 6.5 || iMisc.w > 2.5 && iMisc.w < 4.5);
+  bool wall = iMisc.w > 0.5 && iMisc.w < 1.5 || iMisc.w > 5.5 && iMisc.w < 6.5 || iMisc.w > 8.5, pier = iMisc.w > 7.5 && iMisc.w < 8.5, deck = iMisc.w > 6.5 && iMisc.w < 7.5 || iMisc.w > 2.5 && iMisc.w < 4.5;
   float left = 0.04 + 0.2 * lump; if (wall) left = 0.05 + 0.5 * lump * lump; if (pier) left = 0.45 + 0.55 * fract(lump * 7.0); if (deck) { float h = hash(vec2(floor(aUv.y * 28.0), floor(rnd * 997.0))); left = h < 0.55 ? 0.08 + 0.2 * h : h; }      // walls break unevenly; of a bridge the piers stay, with spans hanging between them
+  if (!deck && !pier) left *= mix(1.0, 0.25, smoothstep(0.06, 0.25, iMisc.z));      // a skyscraper does not leave a mountain
   float fall = mix(1.0, left * (0.6 + 0.4 * smoothstep(0.1, 0.02, position.y)), broken); if (deck || pier) lump = 0.3;
   vec3 q = vec3(position.x, position.y * fall, position.z); q.xz *= 1.0 + broken * (lump - 0.3) * 0.5; q.xz += d * broken * (rnd * 0.006 + position.y * 0.25 * (0.4 + lump));
   return onSphere(iPos + q.xz * uCityOn, max(iMisc.x, 0.0) * uExag + q.y * uCityOn);
@@ -735,6 +741,10 @@ void main(){
     float cols = max(1.0, floor(m.z / 6.2 + 0.4)), w = m.z / cols, x = (fract((m.x / m.z + 0.5) * cols) - 0.5) * w, arch = m.y - 11.0, half_ = arch > 0.0 ? 1.15 * sqrt(max(0.0, 1.0 - arch / 2.4)) : 1.15, far = smoothstep(1.0, 3.0, px.x);
     win = smoothstep(half_ + px.x, half_ - px.x, abs(x)) * step(4.0, m.y) * step(m.y, 13.4) * step(3.0, w); alb *= 1.0 + (0.3 * smoothstep(w * 0.5 - 0.75, w * 0.5 - 0.7, abs(x)) + 0.25 * smoothstep(half_ + 0.35 + px.x, half_ + 0.35, abs(x)) * step(3.7, m.y) * step(m.y, 13.9)) * (1.0 - far); win *= 1.0 - 0.6 * line(x, 0.06, px.x) - 0.3 * line(fract(m.y / 1.6) - 0.5, 0.03, px.y); alb = mix(alb, vec3(0.03, 0.035, 0.045), win * 0.9); on = 0.8; id = 0.5;
   } else if (vKind > 4.5 && vKind < 5.5) { win = 1.0 - 0.8 * line(fract(m.x / 1.4) - 0.5, 0.04, fwidth(m.x / 1.4)); on = 0.7; id = 0.6; alb = mix(alb, vec3(0.01), blown); }
+  else if (vKind > 8.5) {      // a glass front: panes between thin bars, a darker band at every floor
+    vec2 cell = vec2(m.x / 1.5, m.y / 4.2), w = fwidth(cell), f = abs(fract(cell) - 0.5); float far = smoothstep(0.3, 0.9, max(w.x, w.y)), bar = max(smoothstep(0.46 - w.x, 0.46, f.x), smoothstep(0.38 - w.y, 0.38, f.y));
+    win = mix(1.0 - 0.75 * bar, 0.72, far); vec2 room = floor(vec2(cell.x / 4.0, cell.y)); id = mix(h1(room + floor(vC * 9000.0)), 0.5, far); on = mix(step(0.6, id), 0.28, far); alb = mix(alb, vec3(0.012, 0.018, 0.024), win * (0.72 + 0.25 * blown));
+  }
   if (vBroken > 0.0) {
     vec2 q = vW.xz + vW.y * vec2(0.7, 0.4); vec3 a = texture(uN, q * 60.0 + vRnd).rgb, b = texture(uN, q * 170.0).rgb; float w = clamp(vBroken * 1.2, 0.0, 0.9);
     alb = mix(alb, mix(vec3(0.17, 0.155, 0.14), vTint * 0.6, 0.3) * (0.45 + 1.1 * a.b) * (1.0 - 0.6 * smoothstep(0.56, 0.4, a.g * 0.6 + b.r * 0.4)), w); n = normalize(n + vec3(a.r - 0.5, 0.0, b.g - 0.5) * 2.0 * w); win *= 1.0 - w;
@@ -1306,18 +1316,31 @@ void main(){
 const CAR_PAINT = /* glsl */`
 vec3 carPaint(float k){ return k < 0.3 ? vec3(0.55) : k < 0.5 ? vec3(0.03) : k < 0.68 ? vec3(0.2, 0.21, 0.22) : k < 0.8 ? vec3(0.3, 0.03, 0.025) : k < 0.9 ? vec3(0.03, 0.08, 0.24) : vec3(0.5, 0.36, 0.06); }
 `;
-export const carVert = SURFACE + /* glsl */`
-in vec4 iCar; in float iSeed; uniform float uShockR, uPx, uNight; uniform float uZone[5]; uniform vec2 uCarOn, uObsP; uniform float uObsOn, uCarNear, uCarMove; out vec3 vN, vW, vO; flat out float vS, vHurt, vLamps;
+/** The road under a car: the ground, or the deck of a bridge as `structure` draws it. iDeck comes from traffic.js. */
+const CAR_ROAD = SHOCKED + /* glsl */`
+in vec4 iCar; in float iSeed; in vec4 iDeck; uniform float uCityOn;
+float hurt(float r){ return uShockR > 0.0 ? smoothstep(0.0, 0.06 + uShockR * 0.02, uShockR - r) * (1.0 - smoothstep(0.75, 1.1, r / max(uZone[2], 1e-4))) : 0.0; }
+/** Where the blast leaves a car. On a bridge it only slides along the deck. */
+vec2 thrown(float r, float hit){ vec2 d = iCar.xy / max(r, 1e-5) * hit * (0.004 + 0.03 * fract(iSeed * 5.0)); return iCar.xy + (abs(iDeck.w) < 1.0 ? d : iCar.zw * dot(d, iCar.zw)); }
+/** Height of the road at p, which is that many km ahead of the car. A car goes down with its bridge, onto the ground or under the water. */
+float roadAt(vec2 p, float ahead){
+  float low = max(baseHeight(p), 0.0) * uExag; if (iDeck.w == 0.0) return low;
+  float on = min(abs(iDeck.w), 1.0), k, severe, broken; shocked(length(iCar.xy), max(abs(iDeck.w) - 1.0, 0.0), k, severe, broken);
+  float fall = on < 1.0 ? 0.0 : smoothstep(0.05, 0.7, broken); return mix(low, iDeck.x * uExag + (iDeck.y + iDeck.z * ahead) * uCityOn, on * (1.0 - fall)) - (iDeck.w < 0.0 ? 0.004 * fall : 0.0);
+}
+`;
+export const carVert = SURFACE + CAR_ROAD + /* glsl */`
+uniform float uPx, uNight; uniform vec2 uCarOn, uObsP; uniform float uObsOn, uCarNear, uCarMove; out vec3 vN, vW, vO; flat out float vS, vHurt, vLamps;
 void main(){
-  float r = length(iCar.xy), hit = uShockR > 0.0 ? smoothstep(0.0, 0.06 + uShockR * 0.02, uShockR - r) * (1.0 - smoothstep(0.75, 1.1, r / max(uZone[2], 1e-4))) : 0.0, van = step(0.86, iSeed);
-  float keep = uCarOn.x * step(1.1, craterNear(iCar.xy)), base = max(baseHeight(iCar.xy), 0.0) * uExag, far = length((viewMatrix * vec4(onSphere(iCar.xy, base), 1.0)).xyz), px = far / uPx;
+  float r = length(iCar.xy), hit = hurt(r), van = step(0.86, iSeed);
+  float keep = uCarOn.x * step(1.1, craterNear(iCar.xy)), base = roadAt(iCar.xy, 0.0), far = length((viewMatrix * vec4(onSphere(iCar.xy, base), 1.0)).xyz), px = far / uPx;
   float grow = max(1.0, mix(0.8, 1.5, uNight) * px / 0.0045); keep *= 1.0 - smoothstep(4.0, mix(5.0, 9.0, uNight), grow); if (uObsOn > 0.0) keep *= step(uCarNear, distance(iCar.xy, uObsP));      // the nearest are drawn by nearCarVert
   vec3 q = position * vec3(0.0044, 0.00145, 0.0018) * mix(vec3(1.0), vec3(1.5, 1.8, 1.15), van); vO = position;
   if (position.y > 0.6 && van < 0.5) q.x = q.x * 0.58 - 0.0003;                     // cabin
   float yaw = hit * (fract(iSeed * 9.0) - 0.5) * 5.0, roll = hit * floor(fract(iSeed * 21.0) * 4.0) * 1.5708, cy = cos(yaw), sy = sin(yaw), cr = cos(roll), sr = sin(roll);
   q.y -= 0.0007; q = vec3(q.x, q.y * cr - q.z * sr, q.y * sr + q.z * cr); q.y += 0.0009; vec2 f = vec2(iCar.z * cy - iCar.w * sy, iCar.z * sy + iCar.w * cy);
   vec3 m = vec3(normal.x, normal.y * cr - normal.z * sr, normal.y * sr + normal.z * cr); vN = vec3(m.x * f.x - m.z * f.y, m.y, m.x * f.y + m.z * f.x);
-  vec2 p = iCar.xy + iCar.xy / max(r, 1e-5) * hit * (0.004 + 0.03 * fract(iSeed * 5.0)); q *= grow;
+  vec2 p = thrown(r, hit); q *= grow;
   vW = onSphere(p + vec2(q.x * f.x - q.z * f.y, q.x * f.y + q.z * f.x), base + 0.0004 + q.y); vS = iSeed; vHurt = hit; vLamps = float(gl_InstanceID) < uCarMove ? 1.0 : 0.0;
   gl_Position = keep > 0.02 ? projectionMatrix * viewMatrix * vec4(vW, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
@@ -1334,15 +1357,15 @@ void main(){
 }`;
 
 /** Cars near someone on the ground: shapes from cars.js, in metres. */
-export const nearCarVert = SURFACE + /* glsl */`
-in vec4 iCar; in float iSeed; in float aPart; uniform float uShockR; uniform float uZone[5]; uniform vec2 uCarOn; out vec3 vN, vW, vO; flat out float vS, vHurt, vPart, vLamps;
+export const nearCarVert = SURFACE + CAR_ROAD + /* glsl */`
+in float aPart; uniform vec2 uCarOn; out vec3 vN, vW, vO; flat out float vS, vHurt, vPart, vLamps;
 void main(){
-  float r = length(iCar.xy), hit = uShockR > 0.0 ? smoothstep(0.0, 0.06 + uShockR * 0.02, uShockR - r) * (1.0 - smoothstep(0.75, 1.1, r / max(uZone[2], 1e-4))) : 0.0;
+  float r = length(iCar.xy), hit = hurt(r);
   float keep = uCarOn.x * step(1.1, craterNear(iCar.xy)), yaw = hit * (fract(iSeed * 9.0) - 0.5) * 5.0, roll = hit * floor(fract(iSeed * 21.0) * 4.0) * 1.5708, cy = cos(yaw), sy = sin(yaw), cr = cos(roll), sr = sin(roll);
   vec3 q = position * 0.001; q.y -= 0.0007; q = vec3(q.x, q.y * cr - q.z * sr, q.y * sr + q.z * cr); q.y += 0.0007 + 0.0002 * hit; vec2 f = vec2(iCar.z * cy - iCar.w * sy, iCar.z * sy + iCar.w * cy);
   vec3 m = vec3(normal.x, normal.y * cr - normal.z * sr, normal.y * sr + normal.z * cr); vN = vec3(m.x * f.x - m.z * f.y, m.y, m.x * f.y + m.z * f.x); vO = position; vPart = aPart; vLamps = 1.0 - step(1.5, iSeed);      // 2 is added to the number of a parked car
-  vec2 p = iCar.xy + iCar.xy / max(r, 1e-5) * hit * (0.004 + 0.03 * fract(iSeed * 5.0)); float slope = (baseHeight(p + f * 0.0015) - baseHeight(p - f * 0.0015)) / 0.003 * uExag * (1.0 - hit);
-  vW = onSphere(p + vec2(q.x * f.x - q.z * f.y, q.x * f.y + q.z * f.x), max(baseHeight(p), 0.0) * uExag + 0.00004 + q.y + q.x * slope); vS = iSeed; vHurt = hit;
+  vec2 p = thrown(r, hit); float slope = (roadAt(p + f * 0.0015, 0.0015) - roadAt(p - f * 0.0015, -0.0015)) / 0.003 * (1.0 - hit);
+  vW = onSphere(p + vec2(q.x * f.x - q.z * f.y, q.x * f.y + q.z * f.x), roadAt(p, 0.0) + 0.00004 + q.y + q.x * slope); vS = iSeed; vHurt = hit;
   gl_Position = keep > 0.02 ? projectionMatrix * viewMatrix * vec4(vW, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 export const nearCarFrag = /* glsl */`
@@ -1368,11 +1391,11 @@ void main(){
   outColor = vec4(col, 1.0);
 }`;
 /** What a near car does to the road: its shadow, and at night the light of its lamps. A strip that follows the slope, blended over the ground. */
-export const carGroundVert = SURFACE + /* glsl */`
-in vec4 iCar; in float iSeed; uniform vec2 uCarOn; uniform float uShockR; out vec2 vQ, vF; out vec3 vW; flat out float vVan, vLamps;
+export const carGroundVert = SURFACE + CAR_ROAD + /* glsl */`
+uniform vec2 uCarOn; out vec2 vQ, vF; out vec3 vW; flat out float vVan, vLamps;
 void main(){
   vLamps = 1.0 - step(1.5, iSeed); vec2 f = iCar.zw, q = vec2(position.x, position.z), p = iCar.xy + (q.x * f + q.y * vec2(-f.y, f.x)) * 0.001; vQ = q; vF = f; vVan = step(0.86, fract(iSeed));
-  vW = onSphere(p, max(baseHeight(p), 0.0) * uExag + 0.00008); gl_Position = uCarOn.x > 0.02 && !(uShockR > length(iCar.xy)) ? projectionMatrix * viewMatrix * vec4(vW, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+  vW = onSphere(p, roadAt(p, q.x * 0.001) + 0.00008); gl_Position = uCarOn.x > 0.02 && !(uShockR > length(iCar.xy)) ? projectionMatrix * viewMatrix * vec4(vW, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 export const carGroundFrag = /* glsl */`
 precision highp float;` + CONST + LIGHTING + /* glsl */`
