@@ -76,6 +76,29 @@ function wayOver(d, near) {
   return { d, n: all.length, len: s, rows: Float32Array.from(all.flat()) };
 }
 function boxOf(q) { const b = [1e9, -1e9, 1e9, -1e9]; for (let i = 0; i < q.length; i += ROW) { b[0] = Math.min(b[0], q[i] - 0.005); b[1] = Math.max(b[1], q[i] + 0.005); b[2] = Math.min(b[2], q[i + 1] - 0.005); b[3] = Math.max(b[3], q[i + 1] + 0.005); } return b; }
+/**
+ * Where streets cross tram tracks. A gate is a stretch of a path (a street or the way over a bridge) from a to b km that cars keep clear while a tram is near; marks: which track, and how far along it.
+ * paths: { path, pts, w, len }, w numbers to a point, of which the first three are x, z and km. The fifth, if there is one, is the height above ground: a street under a bridge crosses nothing.
+ */
+function gatesOf(paths, tracks) {
+  const C = 0.05, cells = new Map(), id = (x, z) => Math.floor(x / C) * 100003 + Math.floor(z / C), out = [];
+  for (const t of tracks) for (let q = t.rows, j = ROW; j < q.length; j += ROW) { const k = id(q[j], q[j + 1]), v = [t, j]; cells.has(k) ? cells.get(k).push(v) : cells.set(k, [v]); }
+  for (const { path, pts, w, len, along: beside } of paths) {
+    const found = [];
+    for (let i = w; i < pts.length; i += w) {
+      const x = pts[i - w], z = pts[i - w + 1], u = pts[i] - x, v = pts[i + 1] - z, l = Math.hypot(u, v); if (!l) continue; const seen = new Set();
+      for (let s = 0, n = Math.ceil(l / 0.04); s <= n; s++) for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) for (const hit of cells.get(id(x + u * s / n + a * C, z + v * s / n + b * C)) ?? []) {
+        if (seen.has(hit)) continue; seen.add(hit); const [t, j] = hit, q = t.rows, X = q[j - ROW], Z = q[j - ROW + 1], U = q[j] - X, V = q[j + 1] - Z, m = Math.hypot(U, V), D = u * V - v * U, sin = Math.abs(D) / (l * m || 1); if (sin < (beside ? 0.35 : 0.15)) continue;
+        const f = ((X - x) * V - (Z - z) * U) / D, g = ((X - x) * v - (Z - z) * u) / D; if (f < 0 || f >= 1 || g < 0 || g >= 1) continue;
+        const high = q[j - ROW + 4] + (q[j + 4] - q[j - ROW + 4]) * g - (w > 4 ? pts[i - w + 4] + (pts[i + 4] - pts[i - w + 4]) * f : 0); if (Math.abs(high) > 0.003) continue;
+        const at = pts[i - w + 2] + l * f, half = Math.min(0.018, 0.0026 / sin + 0.0028); found.push({ a: at - half, b: at + half, track: t, s: q[j - ROW + 2] + m * g });
+      }
+    }
+    // Two tracks side by side are one crossing: nobody waits between them
+    found.sort((p, q) => p.a - q.a); let last = null; for (const h of found) { if (last && h.a < last.b + 0.007) last.b = Math.max(last.b, h.b); else out.push(last = { path, len, a: h.a, b: h.b, marks: [], cars: null }); last.marks.push({ track: h.track, s: h.s }); }
+  }
+  return out;
+}
 /** Does this street run along one of the decks? Small streets are on the map twice, as street and as bridge. */
 function along(r, decks) {
   const p = r.pts, may = decks.filter(({ box }) => p[0] > box[0] - r.len && p[0] < box[1] + r.len && p[1] > box[2] - r.len && p[1] < box[3] + r.len); if (!may.length) return false;
@@ -91,7 +114,7 @@ function along(r, decks) {
  * pos: x, z, heading. deck: height of the ground, height above it, slope, and whether there is a deck: 0 no, up to 1 while driving onto it, 1 + its luck on it, negative over water.
  */
 export class Traffic {
-  constructor(count, over) { this.over = over; this.max = count += over; this.pos = new Float32Array(count * 4); this.deck = new Float32Array(count * 4); this.crossing = []; this.n = this.all = 0; this.t = 0; this.pace = 1; this.hand = 1; this.trams = new Trams(); }
+  constructor(count, over) { this.over = over; this.max = count += over; this.pos = new Float32Array(count * 4); this.deck = new Float32Array(count * 4); this.crossing = []; this.gates = []; this.n = this.all = 0; this.t = 0; this.pace = 1; this.hand = 1; this.trams = new Trams(); }
   /** left: do they drive on the left in this country? Counts only where the streets don't tell. */
   use(roads, decks = null, left = false) {
     const hand = roads?.hand || (left ? -1 : 1); if (this.roads === roads && this.decks === decks && this.hand === hand) return; this.hand = hand; const same = this.roads === roads; this.roads = roads; this.decks = decks; if (same && roads?.length) { this.cross(); this.park(); this.fresh = true; this.step(0); return; } this.cars = []; this.n = this.all = 0; if (!roads?.length) { this.trams.use(null); return; }
@@ -106,7 +129,8 @@ export class Traffic {
   cross() {
     this.crossing = []; const { roads, hand } = this, decks = this.decks?.filter(d => !d.tram), tracks = this.decks?.filter(d => d.tram); this.trams.use(tracks); for (const r of roads ?? []) r.under = r.rails = false; if (!roads?.length) return;
     if (tracks?.length) { const by = around(tracks.flatMap(({ rows: q }) => Array.from({ length: q.length / ROW }, (_, i) => [q[i * ROW], q[i * ROW + 1]])), 0.03); for (const t of tracks) t.box = boxOf(t.rows); for (const r of roads) { let n = 0; for (let i = 0; i < r.n; i++) if (by(r.pts[i * 3], r.pts[i * 3 + 1])) n++; r.rails = n > 0 && along(r, tracks); } }
-    if (!decks?.length) return;
+    this.gates = []; const cars = roads.map(r => ({ path: r, pts: r.pts, w: 3, len: r.len, along: r.rails }));
+    if (!decks?.length) { if (tracks?.length) this.gates = gatesOf(cars, tracks); return; }
     const rnd = mulberry(47), near = endsOf(roads, decks), lanes = []; let want = 0;
     for (const d of decks) {
       const q = d.rows; d.box = boxOf(q);
@@ -117,6 +141,7 @@ export class Traffic {
     for (const l of lanes) { const n = Math.floor(l.n * few + rnd()), from = rnd(); for (let i = 0; i < n && this.crossing.length < this.over; i++) this.crossing.push({ ...l, s: (i + from + (n > 1 ? 0.6 * rnd() : 0)) / n * l.w.len % l.w.len, i: 1 }); }
     const by = around(decks.flatMap(({ rows: q }) => Array.from({ length: q.length / ROW }, (_, i) => [q[i * ROW], q[i * ROW + 1]])), 0.05);
     for (const r of roads) if (r.kind === 6) { const m = (r.n >> 1) * 3; r.under = by(r.pts[m], r.pts[m + 1]) && along(r, decks); }
+    if (tracks?.length) this.gates = gatesOf([...cars.filter(c => !c.path.under), ...[...new Set(lanes.map(l => l.w))].map(w => ({ path: w, pts: w.rows, w: ROW, len: w.len }))], tracks);
   }
   /** Parked along the quieter streets, nearest to the middle of town first. */
   park() {
@@ -130,18 +155,28 @@ export class Traffic {
     }
     this.all = k;
   }
+  /** Cars wait for trams: `room` is how far a car may still go in this step. Those waiting in one lane line up behind each other. */
+  wait() {
+    for (const g of this.gates) {
+      if (!g.cars) { g.cars = [...this.cars, ...this.crossing].filter(c => (c.w ?? c.r) === g.path); g.lanes = new Map(); for (const c of g.cars) { const k = c.w ? c.side : `${c.back} ${c.row}`; g.lanes.has(k) ? g.lanes.get(k).push(c) : g.lanes.set(k, [c]); } }
+      for (const c of g.cars) c.room = Infinity;
+    }
+    for (const g of this.gates) if (g.marks.some(m => this.trams.near(m.track, m.s))) for (const lane of g.lanes.values()) {
+      const line = lane.map(c => { const to = (c.back ? g.len - g.b : g.a) - c.s; return [((to % g.len) + g.len) % g.len, c]; }).filter(q => q[0] < 0.07).sort((p, q) => p[0] - q[0]); line.forEach(([to, c], i) => { c.room = Math.min(c.room, Math.max(0, to - i * 0.0072)); });
+    }
+  }
   /** Move on by dt seconds. `go` is false once something has fallen from the sky. */
   step(dt, go = true) {
-    this.pace = Math.max(0, Math.min(1, this.pace + (go ? dt : -dt * 1.5))); const P = this.pos, D = this.deck; this.trams.step(dt * this.pace);
+    this.pace = Math.max(0, Math.min(1, this.pace + (go ? dt : -dt * 1.5))); const P = this.pos, D = this.deck; this.trams.step(dt * this.pace); this.wait();
     for (let k = 0; k < this.over; k++) {
       const c = this.crossing[k]; if (!c) { P[k * 4] = AWAY; continue; }
-      const { rows: q, n, len, d } = c.w; c.s = (c.s + c.v * dt * this.pace) % len; const s = c.back ? len - c.s : c.s; let i = c.i; while (i < n - 1 && q[i * ROW + 2] < s) i++; while (i > 1 && q[(i - 1) * ROW + 2] > s) i--; c.i = i;
+      const { rows: q, n, len, d } = c.w; c.s = (c.s + Math.min(c.v * dt * this.pace, c.room ?? Infinity)) % len; const s = c.back ? len - c.s : c.s; let i = c.i; while (i < n - 1 && q[i * ROW + 2] < s) i++; while (i > 1 && q[(i - 1) * ROW + 2] > s) i--; c.i = i;
       const a = (i - 1) * ROW, b = a + ROW, l = q[b + 2] - q[a + 2] || 1e-6, f = Math.max(0, Math.min(1, (s - q[a + 2]) / l)), at = j => q[a + j] + (q[b + j] - q[a + j]) * f, nx = at(5), nz = at(6), h = Math.hypot(nx, nz) || 1, way = c.back ? -1 : 1, on = Math.min(1, q[a + 7]) * (1 - f) + Math.min(1, q[b + 7]) * f;
       P[k * 4] = at(0) + nx * c.side; P[k * 4 + 1] = at(1) + nz * c.side; P[k * 4 + 2] = nz / h * way; P[k * 4 + 3] = -nx / h * way;
       D[k * 4] = at(3); D[k * 4 + 1] = at(4); D[k * 4 + 2] = (q[b + 3] + q[b + 4] - q[a + 3] - q[a + 4]) / l * way; D[k * 4 + 3] = on < 0.999 ? on : (1 + d.luck) * (q[(f < 0.5 ? a : b) + 7] > 1.5 ? -1 : 1);
     }
     for (let k = this.over; k < this.n; k++) {
-      const c = this.cars[k - this.over], { pts, n, len } = c.r; c.s += c.v * dt * this.pace; if (c.s >= len) { c.s -= len; c.i = 1; }
+      const c = this.cars[k - this.over], { pts, n, len } = c.r; c.s += Math.min(c.v * dt * this.pace, c.room ?? Infinity); if (c.s >= len) { c.s -= len; c.i = 1; }
       const s = c.back ? len - c.s : c.s; let i = c.i; while (i < n - 1 && pts[i * 3 + 2] < s) i++; while (i > 1 && pts[i * 3 - 1] > s) i--; c.i = i;
       const a = i * 3 - 3, l = pts[a + 5] - pts[a + 2] || 1e-6, f = (s - pts[a + 2]) / l, dx = (pts[a + 3] - pts[a]) / l, dz = (pts[a + 4] - pts[a + 1]) / l, d = c.back ? -1 : 1, lane = (c.r.rails ? 0.0046 : c.r.kind < 5 ? 0.0032 : 0.0018) * (c.row ?? this.hand);
       P[k * 4] = c.r.under ? AWAY : pts[a] + dx * l * f - dz * d * lane; P[k * 4 + 1] = pts[a + 1] + dz * l * f + dx * d * lane; P[k * 4 + 2] = dx * d; P[k * 4 + 3] = dz * d;
@@ -159,12 +194,14 @@ export class Trams {
     if (tracks?.length === this.runs.length && this.runs.every((r, i) => r.d === tracks[i])) return; this.runs = []; let room = MOST; this.t = 0;
     for (const d of tracks ?? []) {
       let from = 0, time = 0; const legs = [...d.stops.map(s => s + LONG * PARTS / 2), d.len + LONG * PARTS].map(to => { const far = Math.max(1e-6, to - from), full = far > TOP * TOP / PULL, up = full ? TOP / PULL : Math.sqrt(far / PULL), l = { from, far, time, up, long: full ? far / TOP + up : 2 * up }; from = to; time += l.long + STOP; return l; });
-      const n = Math.min(room, Math.max(1, Math.round(time / EVERY))), r = { d, legs, time, n, start: 0 }; room -= n;
+      const n = Math.min(room, Math.max(1, Math.round(time / EVERY))), r = { d, legs, time, n, start: 0, heads: [] }; room -= n;
       // One is on the bridge when you arrive
       const q = d.rows, on = []; for (let i = 0; i < q.length; i += ROW) if (q[i + 7]) on.push(q[i + 2]); if (on.length) { const s = on[0] + (on[on.length - 1] - on[0]) * 0.3; while (r.start < time && this.reach(r, r.start) < s) r.start++; } this.runs.push(r);
     }
     this.step(0);
   }
+  /** Is a tram about to pass a point s km along this track, or passing it? */
+  near(track, s) { const r = this.runs.find(r => r.d === track); return !!r && r.heads.some(h => h > s - 0.05 && h < s + LONG * PARTS + 0.003); }
   /** How far along the track the front of a tram is, t seconds after it set out. */
   reach({ legs }, t) {
     let i = legs.length - 1; while (i && legs[i].time > t) i--; const { from, far, time, up, long } = legs[i], a = t - time; if (a >= long) return from + far; if (a < up) return from + PULL * a * a / 2; return a > long - up ? from + far - PULL * (long - a) ** 2 / 2 : from + PULL * up * (a - up / 2);
@@ -172,7 +209,7 @@ export class Trams {
   step(dt) {
     this.t += dt; const { ends: E, mids: M } = this; E.n = M.n = 0; const p = [0, 0, 0, 0, 0], e = [0, 0, 0, 0, 0];
     for (const r of this.runs) for (let k = 0; k < r.n; k++) {
-      const { rows: q, len, luck } = r.d, head = this.reach(r, (this.t + r.start + k * r.time / r.n) % r.time); let i = q.length - ROW;
+      const { rows: q, len, luck } = r.d, head = this.reach(r, (this.t + r.start + k * r.time / r.n) % r.time); r.heads[k] = head; let i = q.length - ROW;
       const at = (s, o) => { while (i > ROW && q[i - ROW + 2] > s) i -= ROW; const a = i - ROW, f = Math.max(0, Math.min(1, (s - q[a + 2]) / (q[i + 2] - q[a + 2] || 1e-6))); [0, 1, 3, 4, 7].forEach((j, n) => { o[n] = q[a + j] + (q[i + j] - q[a + j]) * f; }); };
       for (let c = 0; c < PARTS; c++) {
         const s = head - c * LONG, L = c && c < PARTS - 1 ? M : E, n = L.n * 4; if (s > len || s < LONG) continue; at(s, p); at(s - LONG, e); L.seed[L.n++] = 0.5 + (c ? c === PARTS >> 1 ? 4 : 2 : 0);

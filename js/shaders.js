@@ -1432,7 +1432,9 @@ in vec4 aRail; uniform float uPx; out vec3 vW; flat out float vR; out float vA;
 void main(){
   vec2 p = position.xz + aRail.xy * aRail.z; float h = max(baseHeight(p), 0.0) * uExag, px = length((viewMatrix * vec4(onSphere(p, h), 1.0)).xyz) / uPx, wide = max(0.00007, px * 1.2);
   vR = length(p); vA = 0.00007 / wide * step(1.1, craterNear(p)); p += aRail.xy * aRail.w * wide * 0.5; vW = onSphere(p, h + 0.00005);
-  gl_Position = vA > 0.05 ? projectionMatrix * viewMatrix * vec4(vW, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+  // Away from the middle of the map the mesh of the ground is coarse and can lie a little above the true ground, so the rails count as nearer than they are
+  vec3 eye = cameraPosition - vW; float far = length(eye); vec4 c = projectionMatrix * viewMatrix * vec4(vW, 1.0), d = projectionMatrix * viewMatrix * vec4(vW + eye / far * min(far * 0.01, 0.002), 1.0); c.z = d.z / d.w * c.w;
+  gl_Position = vA > 0.05 ? c : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 export const railFrag = /* glsl */`
 precision highp float;` + CONST + LIGHTING + /* glsl */`

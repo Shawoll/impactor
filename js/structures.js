@@ -111,8 +111,8 @@ function bridgesInto(m, list, ground, marks, decks) {
     L.mark = marks.find(q => q.bridge && beside(L, q.x, q.z).d < 0.05); const [up, bow] = L.mark?.arch ?? [];
     for (let i = 0; i <= N; i++) { const s = i / N * L.len, [x, z] = walk(L, s), g = ground(x, z), wet = g < 0.0005 || g < bank - 0.003; raw = Math.min(raw, g); if (wet && from < 0) from = s; if ((!wet || i === N) && from >= 0) { if (s - from > run[1] - run[0]) run = [from, s]; from = -1; } }
     const wide = run[1] - run[0]; L.river = wide > 0.06; L.run = run; L.hung = L.mark?.towers ? L.mark.towers.map(p => beside(L, ...p).s).sort((p, q) => p - q) : wide > 0.42 && !L.mark && L.all.some(c => !c.rail) ? [run[0] + wide * 0.08, run[1] - wide * 0.08] : null;
-    const rise = up ?? Math.min(L.len * (L.len < 0.15 ? 0.025 : 0.035), L.hung ? 0.036 : L.river ? 0.013 : 0.0075), pow = bow ?? clamp(L.len * 5, 2, 4);
-    L.y = s => { const t = clamp(s / L.len); return mix(ya, yb, t) + 0.0007 + rise * (1 - Math.abs(2 * t - 1) ** pow); };
+    const flat = L.mark?.level, rise = flat ? 0 : up ?? Math.min(L.len * (L.len < 0.15 ? 0.025 : 0.035), L.hung ? 0.036 : L.river ? 0.013 : 0.0075), pow = bow ?? clamp(L.len * 5, 2, 4);
+    L.y = s => { const t = clamp(s / L.len); return mix(ya, yb, t) + (flat ? 0.0003 : 0.0007) + rise * (1 - Math.abs(2 * t - 1) ** pow); };
   }
   const deck = (x, z, reach = 0.05) => { let y = null, d = reach; for (const L of lead) { const b = beside(L, x, z); if (b.d < d) { d = b.d; y = L.y(b.s); } } return y; };
   for (const L of lead) {
@@ -120,7 +120,7 @@ function bridgesInto(m, list, ground, marks, decks) {
     for (const c of L.all) {
       const mid = walk(c, c.len / 2); let gl = 1, gr = 1; for (const o of L.all) if (o !== c) { const b = beside(o, mid[0], mid[1]); if (b.past > 0.01) continue; const k = b.off * (b.u * mid[2] + b.v * mid[3] > 0 ? -1 : 1); if (k > 0.0015) gr = Math.min(gr, k); else if (k < -0.0015) gl = Math.min(gl, -k); else if (o.len > c.len || (o.len === c.len && L.all.indexOf(o) < L.all.indexOf(c))) gl = gr = 0; }
       if (!gl) continue;      // two tracks drawn on top of each other
-      const half = c.wide / 2, hl = Math.min(half, gl / 2), hr = Math.min(half, gr / 2), rails = [gl > c.wide * 1.02, gr > c.wide * 1.02], high = s => { const [x, z] = walk(c, s), y = c === L ? L.y(s) : L.y(beside(L, x, z).s); return Math.max(y, land(x, z) + 0.0007); };
+      const half = c.wide / 2, hl = Math.min(half, gl / 2), hr = Math.min(half, gr / 2), level = L.mark?.level, rails = [!level && gl > c.wide * 1.02, !level && gr > c.wide * 1.02], high = s => { const [x, z] = walk(c, s), y = c === L ? L.y(s) : L.y(beside(L, x, z).s); return Math.max(y, land(x, z) + (level ? 0.0003 : 0.0007)); };
       if (c === L) { left = Math.max(left, hl); right = Math.max(right, hr); } else { const b = beside(L, mid[0], mid[1]); left = Math.max(left, half - b.off); right = Math.max(right, half + b.off); }
       // The deck: one strip of road with a kerb wall on each open side, cut across wherever the line bends or the arch needs it
       const cuts = new Set(c.s), n = Math.max(2, Math.ceil(c.len / (c.len < 0.12 ? 0.03 : 0.04))); for (let i = 0; i <= n; i++) if (!c.s.some(q => Math.abs(q - i / n * c.len) < 0.006)) cuts.add(i / n * c.len);
