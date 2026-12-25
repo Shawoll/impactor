@@ -693,10 +693,11 @@ in vec3 aUv; in float aTint;
 vec3 structure(out float broken, out float rnd, out float cut){
   float r, k, severe, keep; damage(r, rnd, k, severe, broken, keep); cut = keep / max(uCityOn, 1e-4); vec2 d = iPos / max(r, 1e-5);
   float lump = hash(floor((iPos + uShift + position.xz) * 9170.0) * 0.01 + floor(position.y * 4000.0) * 0.37);
-  bool wall = iMisc.w > 0.5 && iMisc.w < 1.5 || iMisc.w > 5.5 && iMisc.w < 6.5 || iMisc.w > 8.5, pier = iMisc.w > 7.5 && iMisc.w < 8.5, deck = iMisc.w > 6.5 && iMisc.w < 7.5 || iMisc.w > 2.5 && iMisc.w < 4.5;
+  bool wall = iMisc.w > 0.5 && iMisc.w < 1.5 || iMisc.w > 5.5 && iMisc.w < 6.5 || iMisc.w > 8.5 && iMisc.w < 9.5, stone = iMisc.w > 9.5, pier = iMisc.w > 7.5 && iMisc.w < 8.5, deck = iMisc.w > 6.5 && iMisc.w < 7.5 || iMisc.w > 2.5 && iMisc.w < 4.5;
   float left = 0.04 + 0.2 * lump; if (wall) left = 0.05 + 0.5 * lump * lump; if (pier) left = 0.45 + 0.55 * fract(lump * 7.0); if (deck) { float h = hash(vec2(floor(aUv.y * 28.0), floor(rnd * 997.0))); left = h < 0.55 ? 0.08 + 0.2 * h : h; }      // walls break unevenly; of a bridge the piers stay, with spans hanging between them
   if (!deck && !pier) left *= mix(1.0, 0.25, smoothstep(0.06, 0.25, iMisc.z));      // a skyscraper does not leave a mountain
   float fall = mix(1.0, left * (0.6 + 0.4 * smoothstep(0.1, 0.02, position.y)), broken); if (deck || pier) lump = 0.3;
+  if (stone) { fall = 1.0 - 0.05 * broken * lump * step(0.0, position.y); lump = 0.3; d *= 0.0; broken *= 0.6; }      // solid rock: the blast only takes its edges off
   vec3 q = vec3(position.x, position.y * fall, position.z); q.xz *= 1.0 + broken * (lump - 0.3) * 0.5; q.xz += d * broken * (rnd * 0.006 + position.y * 0.25 * (0.4 + lump));
   return onSphere(iPos + q.xz * uCityOn, max(iMisc.x, 0.0) * uExag + q.y * uCityOn);
 }`;
@@ -741,6 +742,7 @@ void main(){
     float cols = max(1.0, floor(m.z / 6.2 + 0.4)), w = m.z / cols, x = (fract((m.x / m.z + 0.5) * cols) - 0.5) * w, arch = m.y - 11.0, half_ = arch > 0.0 ? 1.15 * sqrt(max(0.0, 1.0 - arch / 2.4)) : 1.15, far = smoothstep(1.0, 3.0, px.x);
     win = smoothstep(half_ + px.x, half_ - px.x, abs(x)) * step(4.0, m.y) * step(m.y, 13.4) * step(3.0, w); alb *= 1.0 + (0.3 * smoothstep(w * 0.5 - 0.75, w * 0.5 - 0.7, abs(x)) + 0.25 * smoothstep(half_ + 0.35 + px.x, half_ + 0.35, abs(x)) * step(3.7, m.y) * step(m.y, 13.9)) * (1.0 - far); win *= 1.0 - 0.6 * line(x, 0.06, px.x) - 0.3 * line(fract(m.y / 1.6) - 0.5, 0.03, px.y); alb = mix(alb, vec3(0.03, 0.035, 0.045), win * 0.9); on = 0.8; id = 0.5;
   } else if (vKind > 4.5 && vKind < 5.5) { win = 1.0 - 0.8 * line(fract(m.x / 1.4) - 0.5, 0.04, fwidth(m.x / 1.4)); on = 0.7; id = 0.6; alb = mix(alb, vec3(0.01), blown); }
+  else if (vKind > 9.5) alb *= 0.8 + 0.4 * texture(uN, vec2(m.x * 0.06, floor(m.y / 1.1) * 0.37)).r;      // courses of great blocks
   else if (vKind > 8.5) {      // a glass front: panes between thin bars, a darker band at every floor
     vec2 cell = vec2(m.x / 1.5, m.y / 4.2), w = fwidth(cell), f = abs(fract(cell) - 0.5); float far = smoothstep(0.3, 0.9, max(w.x, w.y)), bar = max(smoothstep(0.46 - w.x, 0.46, f.x), smoothstep(0.38 - w.y, 0.38, f.y));
     win = mix(1.0 - 0.75 * bar, 0.72, far); vec2 room = floor(vec2(cell.x / 4.0, cell.y)); id = mix(h1(room + floor(vC * 9000.0)), 0.5, far); on = mix(step(0.6, id), 0.28, far); alb = mix(alb, vec3(0.012, 0.018, 0.024), win * (0.72 + 0.25 * blown));

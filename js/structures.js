@@ -4,7 +4,7 @@ import { landmarks } from './landmarks.js';
 import { STREET } from './mvt.js';
 
 /** What a surface is, for `structureFrag`. */
-export const FACE = { plain: 0, wall: 1, tiles: 2, road: 3, rail: 4, glass: 5, gothic: 6, side: 7, pier: 8, front: 9 };
+export const FACE = { plain: 0, wall: 1, tiles: 2, road: 3, rail: 4, glass: 5, gothic: 6, side: 7, pier: 8, front: 9, stone: 10 };
 const mix = (a, b, t) => a + (b - a) * t, clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), hash = (x, z) => { const s = Math.sin(x * 9170.1 + z * 31171.7) * 43758.5453; return s - Math.floor(s); };
 const FIELDS = { position: 3, normal: 3, iPos: 2, iMisc: 4, aUv: 3, aTint: 1 };
 
@@ -30,7 +30,7 @@ export class Builder {
   loft(low, y0, top, y1, lid = true) {
     const n = low.length, cx = low.reduce((s, p) => s + p[0], 0) / n, cz = low.reduce((s, p) => s + p[1], 0) / n;
     for (let i = 0; i < n; i++) { const j = (i + 1) % n, a = low[i], b = low[j], c = top[j], d = top[i]; this.quad([a[0], y0, a[1]], [b[0], y0, b[1]], [c[0], y1, c[1]], [d[0], y1, d[1]], [(a[0] + b[0]) / 2 - cx + (c[0] + d[0] - a[0] - b[0]) * 1e-3, 1e-6, (a[1] + b[1]) / 2 - cz]); }
-    if (lid) { const kind = this.kind; if (kind === FACE.wall || kind >= FACE.glass) this.kind = FACE.plain; for (let i = 1; i + 1 < n; i += 2) { const k = Math.min(n - 1, i + 2) % n, p = [top[0], top[i], top[i + 1], top[k]].map(q => [q[0], y1, q[1]]); this.quad(...p, [0, 1, 0]); } this.kind = kind; }
+    if (lid) { const kind = this.kind; if (kind === FACE.wall || kind >= FACE.glass && kind !== FACE.stone) this.kind = FACE.plain; for (let i = 1; i + 1 < n; i += 2) { const k = Math.min(n - 1, i + 2) % n, p = [top[0], top[i], top[i + 1], top[k]].map(q => [q[0], y1, q[1]]); this.quad(...p, [0, 1, 0]); } this.kind = kind; }
     return this;
   }
   /** Upright box, w along the angle a. */

@@ -20,6 +20,8 @@ function tools(m, X, Z, env) {
       for (let i = 0; i < N; i++) { const [p, q] = [at(i), at(i + 1)], m = (p[0] + q[0]) / w; o.quad(P(p[0], -d / 2, p[1]), P(q[0], -d / 2, q[1]), P(q[0], d / 2, q[1]), P(p[0], d / 2, p[1]), [c * m, 0.6, s * m]); }
       for (const k of [-1, 1]) for (let i = 0; i < N; i += 2) { const f = j => P(at(j)[0], k * d / 2, at(j)[1]); o.quad(P(0, k * d / 2, y1), f(i), f(i + 1), f(i + 2), [-s * k, 0, c * k]); } return o;
     },
+    /** Height of the land at (x, z) above the sea. */
+    land(x, z) { return env.ground(x_(x), z_(z)) / M; },
     /** Height of the bridge deck at (x, z) above the ground at (gx, gz). */
     deck(x, z, gx, gz) { const g = env.ground(x_(gx), z_(gz)); return ((env.deck(x_(x), z_(z)) ?? g + 0.01) - g) / M; }
   };
@@ -152,12 +154,104 @@ function brooklyn(t) {
   const n = 76, W = [0.25, 0.2, 0.15]; let was = null;
   for (let i = 0; i <= n; i++) { const s = -E + 2 * E * i / n, y = cable(s), d = deck(s); t.at(...on(s, 0), 40, ...c); if (was) { t.paint([0.27, 0.25, 0.23]); for (const o of [-13.2, -3.4, 3.4, 13.2]) t.beam(put(was.s, o, was.y), put(s, o, y), 0.5); t.paint(W).beam(put(was.s, 0, was.d + 4.6), put(s, 0, d + 4.6), 4.4, 0.4); } if (y - d > 2) { t.paint([0.27, 0.25, 0.23]); for (const o of [-13.2, 13.2]) t.beam(put(s, o, d), put(s, o, y), 0.16); } was = { s, y, d }; }
 }
+/** Points of an ellipse, w along the angle a. */
+const oval = (x, z, a, w, d, n) => Array.from({ length: n }, (_, i) => { const q = i / n * 2 * Math.PI, u = Math.cos(q) * w / 2, v = Math.sin(q) * d / 2; return [x + u * Math.cos(a) - v * Math.sin(a), z + u * Math.sin(a) + v * Math.cos(a)]; });
+/** A dome of radius r, standing at y and h high. */
+const dome = (t, x, z, r, y, h, n = 16) => spire(t, x, z, [0, 0.3, 0.55, 0.78, 0.93, 1].map(k => [Math.max(0.05, r * Math.sqrt(1 - k * k)), y + h * k]), n);
+/** Value at y in a list of [y, value]. */
+const curve = (list, y) => { const i = Math.max(1, list.findIndex(p => p[0] >= y)), [a, b] = [list[i - 1], list[i]]; return mix(a[1], b[1], (y - a[0]) / (b[0] - a[0])); };
+/** Open steelwork: ring(y) gives the corners at a height, levels the heights of the joints. cross: both diagonals in every field. */
+function lattice(t, ring, levels, thick, tint, cross) {
+  for (let i = 1; i < levels.length; i++) {
+    const [y0, y1] = [levels[i - 1], levels[i]], p = ring(y0), q = ring(y1), n = p.length, w = thick(y0); tint?.(y0);
+    for (let j = 0; j < n; j++) { const k = (j + 1) % n, a = [p[j][0], y0, p[j][1]], b = [p[k][0], y0, p[k][1]], c = [q[j][0], y1, q[j][1]], d = [q[k][0], y1, q[k][1]]; t.beam(a, c, w).beam(c, d, w * 0.6); if (cross || (i + j) % 2) t.beam(a, d, w * 0.5); if (cross || !((i + j) % 2)) t.beam(b, c, w * 0.5); }
+  }
+}
+/** Tokyo Tower: four curved lattice legs in orange and white, two decks and an aerial. */
+function tokyo(t) {
+  const x = -1958, z = 2514.1, a = -2.55, O = [0.68, 0.13, 0.035], W = [0.66, 0.64, 0.6], G = [0.05, 0.07, 0.08], wide = [[0, 88], [20, 72], [40, 58], [60, 46.5], [80, 37.5], [100, 30], [120, 24.5], [150, 18], [175, 14], [200, 11], [224, 9], [250, 6.5]]; t.at(x, z, 333);
+  lattice(t, y => rect(x, z, a, curve(wide, y), curve(wide, y)), [0, 20, 40, 60, 80, 100, 120, 135, 150, 162, 175, 187, 200, 212, 224, 250], y => Math.max(0.9, 3.6 - y * 0.018), y => t.paint(...[y < 149 || y > 174 && y < 199 ? O : W]), true);
+  t.paint(W, FACE.wall).box(x, z, a, 48, 48, -6, 17).paint(W).box(x, z, a, 7, 7, 17, 224).box(x, z, a, 28.5, 28.5, 119, 123).paint(G, FACE.glass).box(x, z, a, 29.3, 29.3, 123, 129, false).paint(W).box(x, z, a, 28.5, 28.5, 129, 132).paint(G, FACE.glass).box(x, z, a, 20, 20, 132, 137, false).paint(W).box(x, z, a, 20.5, 20.5, 137, 140);
+  t.round(x, z, 4.6, 220, 6.4, 224, 16).paint(G, FACE.glass).round(x, z, 6.4, 224, 6.4, 229, 16, 0, false).paint(W).round(x, z, 6.6, 229, 4, 233, 16);
+  for (const [r, y0, y1, c] of [[1.7, 250, 274, O], [1.5, 274, 301, W], [1.3, 301, 312, O], [0.4, 312, 333, O]]) t.paint(c).round(x, z, r, y0, r * 0.9, y1, 8);
+}
+/** Tokyo Skytree: a lattice that starts as a triangle and turns round on its way up. */
+function skytree(t) {
+  const x = 3943.6, z = -3207.4, n = 12, W = [0.5, 0.55, 0.58], G = [0.05, 0.075, 0.09]; t.at(x, z, 634);
+  const ring = (y, k = 1) => Array.from({ length: n }, (_, i) => { const q = i / n * 2 * Math.PI, f = q % (2 * Math.PI / 3) - Math.PI / 3, r = mix(19 / Math.cos(f), 13.5, Math.min(1, y / 300) ** 0.7) * k; return [x + r * Math.cos(q + 0.47), z + r * Math.sin(q + 0.47)]; });
+  t.paint([0.3, 0.32, 0.34]).round(x, z, 9, -4, 8, 335, 12); t.paint(W); lattice(t, ring, [0, 24, 48, 74, 102, 132, 164, 198, 234, 270, 304, 336], y => 2.4 - y * 0.003);
+  t.round(x, z, 13.5, 330, 18, 344, 24).paint(G, FACE.glass).round(x, z, 18, 344, 19.6, 356, 24, 0, false).paint(W).round(x, z, 19.8, 356, 17, 360, 24).round(x, z, 8.5, 360, 7, 442, 12).round(x, z, 7, 438, 13, 446, 20).paint(G, FACE.glass).round(x, z, 13, 446, 13.6, 454, 20, 0, false).paint(W).round(x, z, 13.8, 454, 7, 460, 20).round(x, z, 5, 460, 5, 497, 10);
+  for (let i = 0; i < 6; i++) t.round(x, z, 3.2 - i * 0.35, 497 + i * 22.8, 3.1 - i * 0.35, 519.8 + i * 22.8, 8);
+}
+/** Christ the Redeemer, facing east. The height map rounds Corcovado off, so the statue stands on the top as the app draws it, some 170 m west of where it really is. */
+function christ(t) {
+  const x = -2880, z = 300, S = [0.55, 0.54, 0.49], N = Math.PI / 2, rings = [[8, 6.6, 6.2], [13, 5.6, 5.4], [20, 5.2, 4.7], [27, 6, 4.3], [31, 7, 3.9], [33.4, 4.6, 3], [34.2, 2, 2]]; t.at(x, z, 38);
+  t.paint([0.3, 0.29, 0.27]).round(x, z, 17, -22, 13, 0, 14).paint([0.2, 0.19, 0.18]).box(x, z, N, 8.5, 8.5, -1, 8).paint(S); for (let i = 1; i < rings.length; i++) t.loft(oval(x, z, N, rings[i - 1][1], rings[i - 1][2], 12), rings[i - 1][0], oval(x, z, N, rings[i][1], rings[i][2], 12), rings[i][0], i === rings.length - 1);
+  spire(t, x + 0.4, z, [[0.9, 34], [1.6, 35], [1.75, 36.4], [1.2, 37.6], [0.1, 38]], 10); for (const k of [-1, 1]) for (const [p, q, y, w, h] of [[2.5, 7, 31.2, 2.7, 4], [7, 11, 31.6, 2.3, 3], [11, 12.6, 31.9, 1.8, 2.1], [12.6, 14.2, 32, 0.7, 1.2]]) t.beam([x, y, z + k * p], [x, y, z + k * q], w, h);
+}
+/** Sugarloaf cable car: two hanging spans, by way of Morro da Urca, with two cabins on each. Cables are drawn thicker than they are. */
+function sugarloaf(t) {
+  for (const [A, B, h0, h1, sag] of [[[1749, 745], [1939, 301], 12, 9, 14], [[2100, 234], [2809, 59], 9, 8, 32]]) {
+    const n = 16, l = Math.hypot(B[0] - A[0], B[1] - A[1]), u = [(B[0] - A[0]) / l, (B[1] - A[1]) / l], a = Math.atan2(u[1], u[0]), y0 = t.land(...A) + h0, y1 = t.land(...B) + h1, on = (k, o) => [mix(A[0], B[0], k) - u[1] * o, mix(A[1], B[1], k) + u[0] * o], high = k => mix(y0, y1, k) - sag * 4 * k * (1 - k);
+    for (let i = 0; i < n; i++) { const m = on((i + 0.5) / n, 0), g = t.land(...m); t.at(...m, 30).paint([0.12, 0.12, 0.12]); for (const o of [-5, 5]) { const P = k => { const p = on(k, o); return [p[0], high(k) - g, p[1]]; }; t.beam(P(i / n), P((i + 1) / n), 0.35); } }
+    for (const [k, o] of [[0.36, -5], [0.64, 5]]) { const p = on(k, o), y = high(k) - t.land(...p); t.at(...p, 30).paint([0.2, 0.2, 0.2]).beam([p[0], y, p[1]], [p[0], y - 3.5, p[1]], 0.4).paint([0.55, 0.5, 0.38]).box(...p, a, 6.4, 3.4, y - 7, y - 6).paint([0.05, 0.07, 0.08], FACE.glass).box(...p, a, 6.4, 3.4, y - 6, y - 4.2, false).paint([0.55, 0.5, 0.38]).box(...p, a, 6, 3, y - 4.2, y - 3.5); }
+    for (const [p, h] of [[A, h0], [B, h1]]) t.at(...p, h + 2).paint([0.45, 0.44, 0.42], FACE.wall).box(...p, a, 16, 17, -14, h - 2).paint([0.45, 0.44, 0.42]).box(...p, a, 18, 18, h + 1.5, h + 2.5).box(...p, a, 14, 1, h - 2, h + 1.5);
+  }
+}
+/** Rio's cathedral: a hollow concrete cone with four strips of coloured glass from the floor to the roof. */
+function metropolitan(t) {
+  const x = 339, z = -4247.8, C = [0.31, 0.295, 0.27], r = y => 52 - 36 * (y / 75) ** 0.92; t.at(x, z, 75).paint(C).round(x, z, 53, -8, 52, 0, 32);
+  for (let i = 0; i < 15; i++) t.round(x, z, r(i * 5), i * 5, r(i * 5 + 5) + 0.7, i * 5 + 5, 32, 2.81); t.paint([0.22, 0.08, 0.05], FACE.glass);
+  for (let q = 0; q < 4; q++) { const a = 2.81 + q * Math.PI / 2, c = Math.cos(a), s = Math.sin(a), P = (o, y) => [x + c * (r(y) + 1) - s * o, y, z + s * (r(y) + 1) + c * o]; for (let y = 6; y < 70; y += 16) t.quad(P(-5, y), P(5, y), P(5, y + 16), P(-5, y + 16), [c, 0, s]); }
+  for (const a of [2.81, 2.81 + Math.PI / 2]) t.box(x, z, a, 31, 7, 75, 76, false).quad(...rect(x, z, a, 31, 7).map(p => [p[0], 76, p[1]]), [0, 1, 0]);
+}
+/** The Maracanã stadium: a white roof ring over the stands. */
+function maracana(t) {
+  const x = -4734.6, z = -4097.8, a = -1.03, W = [0.62, 0.61, 0.58], o = (w, d) => oval(x, z, a, w, d, 40); t.at(x, z, 32).paint([0.42, 0.41, 0.39], FACE.wall).loft(o(280, 242), -8, o(286, 248), 20, false).paint(W).loft(o(286, 248), 20, o(306, 268), 25, false).loft(o(306, 268), 25, o(168, 128), 31, false);
+  t.paint([0.1, 0.2, 0.36]).loft(o(150, 112), 4, o(210, 172), 10, false).paint([0.5, 0.38, 0.08]).loft(o(210, 172), 12, o(282, 244), 23, false).paint([0.055, 0.115, 0.03]).loft(o(152, 114), -1, o(152, 114), 4);
+}
+/** Cairo Tower: a tube of open concrete lozenges that spreads at the top like a lotus. */
+function cairoTower(t) {
+  const x = -1097.3, z = -181.3, C = [0.45, 0.36, 0.28], wide = [[0, 7.6], [40, 6.6], [100, 5.9], [130, 6.3], [145, 7.6], [156, 10.4]], ys = [18, 28, 38, 48, 58, 68, 78, 88, 98, 108, 118, 128, 137, 146, 156]; t.at(x, z, 187).paint([0.42, 0.38, 0.33], FACE.wall).round(x, z, 12.5, -4, 12.5, 7, 16).paint([0.36, 0.31, 0.26]).round(x, z, 9, 7, 9, 18, 16).paint([0.25, 0.19, 0.145]);
+  for (let i = 1; i < ys.length; i++) t.round(x, z, curve(wide, ys[i - 1]) * 0.84, ys[i - 1], curve(wide, ys[i]) * 0.84, ys[i], 12, 0, false); t.paint(C);
+  const n = 10, P = (i, j) => { const a = (j + i / 2) / n * 2 * Math.PI, r = curve(wide, ys[i]); return [x + r * Math.cos(a), ys[i], z + r * Math.sin(a)]; }; for (let i = 1; i < ys.length; i++) for (let j = 0; j < n; j++) t.beam(P(i - 1, j), P(i, j), 0.8).beam(P(i - 1, j + 1), P(i, j), 0.8);
+  t.round(x, z, 8.6, 155, 8.6, 157, 20).paint([0.05, 0.07, 0.08], FACE.glass).round(x, z, 7, 157, 7, 161, 20, 0, false).paint(C).round(x, z, 7.6, 161, 7.6, 163, 20).round(x, z, 4, 163, 4, 168, 12).round(x, z, 1.1, 168, 0.3, 187, 8);
+}
+/** Mosque of Muhammad Ali on the Citadel: a big dome among half domes, two pencil minarets and a walled court. */
+function mosque(t) {
+  const x = 2325.5, z = 1723.8, a = 2.3, L = [0.47, 0.42, 0.34], D = [0.33, 0.345, 0.35], u = [Math.cos(a), Math.sin(a)], on = (p, q) => [x + u[0] * p - u[1] * q, z + u[1] * p + u[0] * q]; t.at(x, z, 60).paint(L, FACE.gothic).box(x, z, a, 48, 48, 0, 18).paint(L).box(x, z, a, 48.5, 48.5, -30, 0).box(x, z, a, 49.5, 49.5, 18, 19);
+  for (const [p, q] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) { const c = on(p * 15.8, q * 15.8); t.paint(L).round(...c, 4.6, 19, 4.6, 21.5, 12).paint(D); dome(t, ...c, 4.5, 21.5, 4.5, 12); }
+  for (const [p, q] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const c = on(p * 11, q * 11); t.paint(L).round(...c, 10.6, 19, 10.6, 23, 20).paint(D); dome(t, ...c, 10.4, 23, 10, 20); }
+  t.paint(L).box(x, z, a, 24, 24, 19, 33).round(x, z, 11.4, 33, 11.4, 38, 24).paint(D); dome(t, x, z, 11.2, 38, 12.5, 24); t.paint(GOLD).round(x, z, 0.4, 50, 0.1, 55, 6);
+  const c = [2288.5, 1688.1]; for (let q = 0; q < 4; q++) { const g = a + q * Math.PI / 2, m = [c[0] + Math.cos(g) * 24, c[1] + Math.sin(g) * 24]; t.paint(L).box(...m, g, 5.5, 53, -34, 9.5); } t.paint([0.36, 0.33, 0.28]).box(...c, a, 44, 44, -34, -0.5).paint(L).round(...c, 5.5, -1, 5.5, 6, 8).paint(D); dome(t, ...c, 6.2, 6, 5, 12);
+  for (const p of [[2323.7, 1692.4], [2294.1, 1725.6]]) { t.at(...p, 84).paint(L).box(...p, a, 6, 6, -32, 20).round(...p, 2.5, 20, 2.3, 70, 10).round(...p, 3.6, 42, 3.6, 43.5, 10).round(...p, 3.4, 58, 3.4, 59.5, 10).paint(D).round(...p, 2.6, 70, 0.2, 82, 10, 0, false).round(...p, 0.2, 80, 0.1, 85, 6); }
+}
+/** A pyramid in steps, side by side with its full height; foot: how far its base lies below the height map, which has a hump there. cut: height left today, cap: where smooth casing begins. */
+function pyramid(t, x, z, side, high, foot, { cut = high, cap = cut, step = 3 } = {}) {
+  const S = [0.45, 0.365, 0.245], w = y => side * (1 - y / high); t.at(x, z, cut).paint(S, FACE.stone); for (let y = -24; y < cap; y += step) t.box(x, z, 0, w(y), w(y), y - foot, Math.min(cut, y + step) - foot);
+  if (cap < cut) t.paint([0.55, 0.47, 0.34], FACE.stone).loft(rect(x, z, 0, w(cap) + 5, w(cap) + 5), cap - 2 - foot, rect(x, z, 0, 0.6, 0.6), cut - foot);
+}
+/** The pyramids of Giza and the Sphinx, with rows of flat tombs beside the Great Pyramid. The rows are invented, there are many more. */
+function giza(t) {
+  pyramid(t, 281.1, -297.0, 230.3, 146.6, 25, { cut: 138.5 }); pyramid(t, -54.3, 56.8, 215.3, 136.4, 23, { cap: 104 }); pyramid(t, -293.1, 443.7, 104, 65, 4);
+  for (const [x, z, w, h] of [[-381.9, 543.0, 31, 21], [-289.0, 542.4, 31, 21], [-336.6, 541.5, 31, 21], [472.9, -153.2, 46, 30], [473.9, -204.8, 46, 30], [473.7, -263.3, 46, 30]]) pyramid(t, x, z, w, h * 1.12, 0, { cut: h });
+  for (const [x0, z0, n, m] of [[-215, -385, 8, 5], [535, -330, 4, 4]]) for (let i = 0; i < n * m; i++) { const x = x0 + i % n * 46, z = z0 + Math.floor(i / n) * 36; t.at(x, z, 5).paint([0.42, 0.34, 0.23], FACE.stone).loft(rect(x, z, 0, 32, 17), -9, rect(x, z, 0, 29, 14), 3 + (i * 7 % 5) * 0.5); }
+  const x = 607.0, z = 135.6; t.at(x, z, 20).paint([0.44, 0.35, 0.23], FACE.stone).loft(rect(x - 12, z, 0, 50, 15), -8, rect(x - 13, z, 0, 46, 9), 11).loft(rect(x - 28, z, 0, 18, 19), -8, rect(x - 28, z, 0, 14, 12), 10).loft(rect(x + 9, z, 0, 10, 14), -8, rect(x + 7, z, 0, 7, 9), 12); for (const k of [-6, 6]) t.box(x + 24, z + k, 0, 27, 3.6, -8, 4);
+  t.loft(rect(x + 7, z, 0, 6, 8), 11, rect(x + 7, z, 0, 7, 10.5), 14).loft(rect(x + 7, z, 0, 7, 10.5), 14, rect(x + 7, z, 0, 6, 6.5), 19.5).loft(rect(x + 10.2, z, 0, 2, 4.6), 12, rect(x + 10.4, z, 0, 2, 5), 18.5);
+}
 const mix = (a, b, t) => a + (b - a) * t;
 
 /**
  * clear: [x, z, radius] whose plain buildings give way. bridge: a point on the bridge it belongs to, free: where that bridge has no piers, arch: its rise in km and how flat its top is, if the usual guess is wrong, towers: where a suspension bridge has them. lines: bridges the map data lacks. plain: ordinary buildings to put instead, [x, z, w, d, angle, height].
+ * far, for a whole site: the distance in km from which it is built, if it can be seen from farther than usual.
  */
-const SITES = [{ lat: 40.7549, lon: -73.984, marks: [
+const SITES = [{ lat: 35.6812, lon: 139.7671, marks: [
+  { build: tokyo, clear: [[-1958, 2514, 26]] }, { build: skytree, clear: [[3943.6, -3207.4, 14]] },
+  { clear: [[-621, 4858.7, 24], [-91, 5066, 24]], bridge: [-356, 4962], towers: [[-621, 4858.7], [-91, 5066]], arch: [0.045, 5] }] },
+{ lat: -22.949, lon: -43.184, marks: [{ build: christ, clear: [] }, { build: sugarloaf, clear: [[1741.6, 759, 12], [1940, 306, 12], [2101, 232, 12], [2813, 57, 12]] }, { build: metropolitan, clear: [[339, -4248, 30]] }, { build: maracana, clear: [[-4735, -4098, 60]] }] },
+{ lat: 30.0444, lon: 31.2357, marks: [{ build: cairoTower, clear: [[-1097, -181, 10]] }, { build: mosque, clear: [[2325, 1724, 30], [2288, 1688, 10], [2324, 1692, 6], [2294, 1726, 6]] }] },
+{ lat: 29.9765, lon: 31.1313, far: 14, marks: [{ build: giza, clear: [[281, -297, 330], [-54, 57, 330], [-293, 444, 330], [520, -200, 230], [-381, 543, 10], [-289, 542, 10], [-336, 541, 10], [472, -153, 10], [473, -204, 10], [473, -263, 10], [607, 136, 110]] }] },
+{ lat: 40.7549, lon: -73.984, marks: [
   { build: empire, clear: [[-140, 718, 15]] }, { build: chrysler, clear: [[730, 367, 42]] }, { build: trade, clear: [[-2461, 4659, 40]] }, { build: liberty, clear: [[-5104, 7300, 40]] }, { build: flatiron, clear: [[-470, 1542, 16]] },
   { build: slim, clear: [[1023, -756, 12], [544, -1106, 8], [250, -1280, 14], [460, 215, 15]] },
   { build: brooklyn, clear: [[-1209.5, 5296.4, 20], [-873.5, 5648.3, 20]], bridge: [-1041, 5472], free: [-1041, 5472, 500], arch: [0.03, 2.6] },
@@ -177,7 +271,7 @@ const SITES = [{ lat: 40.7549, lon: -73.984, marks: [
 /** The landmarks within reach of a city measured from lat, lon, placed on its map. */
 export function landmarks(lat, lon) {
   return SITES.flatMap(s => {
-    const [X, Z] = toLocal(lat, lon, s.lat, s.lon); if (Math.hypot(X, Z) > 9) return [];
+    const [X, Z] = toLocal(lat, lon, s.lat, s.lon); if (Math.hypot(X, Z) > (s.far ?? 9)) return [];
     return s.marks.map(q => ({ x: X + (q.bridge?.[0] ?? 0) * M, z: Z + (q.bridge?.[1] ?? 0) * M, bridge: !!q.bridge, arch: q.arch, towers: q.towers?.map(p => [X + p[0] * M, Z + p[1] * M]), free: q.free && [X + q.free[0] * M, Z + q.free[1] * M, q.free[2] * M], clear: q.clear.map(c => [X + c[0] * M, Z + c[1] * M, c[2] * M]), lines: q.lines?.map(l => ({ ...l, line: l.line.map(p => [X + p[0] * M, Z + p[1] * M]) })), plain: (q.plain ?? []).map(([x, z, w, d, a, h]) => ({ x: X + x * M, z: Z + z * M, w: w * M, d: d * M, a, h: h * M })), build: (m, env) => q.build?.(tools(m, X, Z, env)) }));
   });
 }
