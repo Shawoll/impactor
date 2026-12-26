@@ -63,7 +63,7 @@ export class Voyage {
     const [q, e] = orbit, far = e < 1 ? q * (1 + e) / (1 - e) : 6, T = lap(orbit), now = today(), w = WINDOW[o.id] ?? [], from = w[0] ?? now, to = w[1] ?? from + (w[2] ?? Math.max(2, Math.min(6, 2 * T / DAYS))) * DAYS, au = x => t('{n} million km', { n: nf(x * AU / 1e6) });
     await app.dip(() => { app.mode('path'); this.space.openMap(orbit, { day: from, far: Math.max(far, 1.7) }); });
     const p = this.panel(`<h2>${o.name}</h2><p class="kind">${t('Its path round the Sun')}</p>
-      <dl><div><dt>${t('One lap')}</dt><dd>${e < 1 ? (T < 2 * DAYS ? count(T, 'day') : `${nf(T / DAYS, 1)} ${t('years')}`) : t('It never comes back')}</dd></div><div><dt>${t('Nearest the Sun')}</dt><dd>${au(q)}</dd></div>${e < 1 ? `<div><dt>${t('Farthest')}</dt><dd>${au(far)}</dd></div>` : ''}<div><dt>${t('From Earth')}</dt><dd id="gap"></dd></div></dl>
+      <dl><div><dt>${t('One lap')}</dt><dd>${e < 1 ? (T < 2 * DAYS ? count(T, 'day') : count(T / DAYS, 'year')) : t('It never comes back')}</dd></div><div><dt>${t('Nearest the Sun')}</dt><dd>${au(q)}</dd></div>${e < 1 ? `<div><dt>${t('Farthest')}</dt><dd>${au(far)}</dd></div>` : ''}<div><dt>${t('From Earth')}</dt><dd id="gap"></dd></div></dl>
       <label class="slide"><b id="when"></b><input id="whenAt" type="range" min="0" max="1000" value="0" aria-label="${t('Date')}"></label>
       <div class="turn"><button type="button" id="pathPlay">${t('Pause')}</button><button type="button" id="pathBack">${t('Back to {place}', { place: state.loc.name })}</button></div>`);
     const $ = app.$, slide = $('whenAt'); let x = 0, going = true; const label = () => { $('pathPlay').textContent = going ? t('Pause') : x >= 1 ? t('Replay') : t('Play'); };
