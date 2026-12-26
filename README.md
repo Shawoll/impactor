@@ -40,6 +40,8 @@ Then open http://localhost:8000. It needs WebGL 2.
 
 Push this folder to a repository, then choose **Settings > Pages > Deploy from a branch > main, / (root)**. All paths are relative, so it works under `/repository-name/`.
 
+The one exception is the picture that chats and social networks show for a link (`assets/preview.jpg`): they need its full address. It is set to `https://shawoll.github.io/impactor/` in the `og:image` line of `index.html`; change it there if the app is published somewhere else.
+
 ## Files
 
 | Path | What it does |
