@@ -38,7 +38,7 @@ Then open http://localhost:8000. It needs WebGL 2.
 
 ## Publish on GitHub Pages
 
-Push this folder to a repository, then choose **Settings > Pages > Deploy from a branch > main, / (root)**. All paths are relative, so it works under `/repository-name/`.
+Push this folder to a repository, then choose **Settings > Pages > Deploy from a branch > master, / (root)**. All paths are relative, so it works under `/repository-name/`.
 
 The one exception is the picture that chats and social networks show for a link (`assets/preview.jpg`): they need its full address. It is set to `https://shawoll.github.io/impactor/` in the `og:image` line of `index.html`; change it there if the app is published somewhere else.
 
@@ -50,6 +50,7 @@ The one exception is the picture that chats and social networks show for a link 
 | `js/objects.js` | The real asteroids and comets: figures, descriptions and colours |
 | `js/loader.js` | The loading screen and its milestones |
 | `js/decode.js`, `js/work.js` | Unpack elevation, pictures, buildings and noise in a few background threads |
+| `js/assets.js`, `js/geo.js` | Load pictures, elevation and noise for the graphics card; distances and directions on the globe |
 | `js/relief.js` | Repairs to the height maps: false needles along river banks, pits in rivers, sloping bays and lagoons, and tall buildings that were measured as hills (the last only in the listed cities and in others on flat ground) |
 | `js/shapes.js` | Sculpt each rock from its published proportions |
 | `js/scene.js` | Rendering, cameras, the timed impact sequence, the ground view and the split screen |
