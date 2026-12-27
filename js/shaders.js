@@ -1318,10 +1318,12 @@ void main(){
 const CAR_PAINT = /* glsl */`
 vec3 carPaint(float k){ return k < 0.3 ? vec3(0.55) : k < 0.5 ? vec3(0.03) : k < 0.68 ? vec3(0.2, 0.21, 0.22) : k < 0.8 ? vec3(0.3, 0.03, 0.025) : k < 0.9 ? vec3(0.03, 0.08, 0.24) : vec3(0.5, 0.36, 0.06); }
 `;
+/** Has the shock knocked over what is light and stands r km from ground zero? */
+const HURT = /* glsl */`
+float hurt(float r){ return uShockR > 0.0 ? smoothstep(0.0, 0.06 + uShockR * 0.02, uShockR - r) * (1.0 - smoothstep(0.75, 1.1, r / max(uZone[2], 1e-4))) : 0.0; }`;
 /** The road under a car: the ground, or the deck of a bridge as `structure` draws it. iDeck comes from traffic.js. */
 const CAR_ROAD = SHOCKED + /* glsl */`
-in vec4 iCar; in float iSeed; in vec4 iDeck; uniform float uCityOn;
-float hurt(float r){ return uShockR > 0.0 ? smoothstep(0.0, 0.06 + uShockR * 0.02, uShockR - r) * (1.0 - smoothstep(0.75, 1.1, r / max(uZone[2], 1e-4))) : 0.0; }
+in vec4 iCar; in float iSeed; in vec4 iDeck; uniform float uCityOn;` + HURT + /* glsl */`
 /** Where the blast leaves a car. On a bridge it only slides along the deck. */
 vec2 thrown(float r, float hit){ vec2 d = iCar.xy / max(r, 1e-5) * hit * (0.004 + 0.03 * fract(iSeed * 5.0)); return iCar.xy + (abs(iDeck.w) < 1.0 ? d : iCar.zw * dot(d, iCar.zw)); }
 /** Height of the road at p, which is that many km ahead of the car. A car goes down with its bridge, onto the ground or under the water. */
@@ -1442,6 +1444,33 @@ in vec3 vW; flat in float vR; in float vA; out vec4 outColor;
 void main(){
   vec3 n = normalize(vW + vec3(0.0, R, 0.0)), v = normalize(cameraPosition - vW), rf = reflect(-v, n); float day = smoothstep(-0.14, 0.35, uSun.y), sh = sunShadow(vW, n, 0.1), past = uShockR > 0.0 ? smoothstep(vR, vR + 0.1, uShockR) : 0.0;
   vec3 sun = sunTint(uSun.y) * 3.1 * sh * (1.0 - 0.75 * uDust); outColor = vec4(vec3(0.27, 0.265, 0.255) * (sun * max(dot(n, uSun), 0.0) + vec3(0.24, 0.36, 0.56) * day + moonLight(n)) + (vec3(0.2, 0.24, 0.28) * day + sun * pow(max(dot(rf, uSun), 0.0), 30.0)) * 0.3, vA * (1.0 - 0.85 * past));
+}`;
+/**
+ * Everything over the tram tracks (`wiresFrom` in wires.js), as ribbons that face the camera. Drawn after the sky, because the sky is laid over the scene by distance and would swallow lines this thin.
+ * Never thinner than a pixel, but fainter instead. The shock knocks the poles over, and the wires are gone with them.
+ */
+export const wireVert = SURFACE + SHOCKED + HURT + /* glsl */`
+in vec4 aA, aB, aQ; in vec3 aF; uniform float uPx, uCityOn; uniform vec3 uSun; out vec3 vW, vS, vE; out float vEdge, vA; flat out float vHalf, vKind;
+vec3 spot(vec4 a, float fall){
+  vec2 p = a.xy + normalize(aF.xy + 1e-6) * a.z * fall * (0.5 + 0.4 * fract(sin(dot(aF.xy, vec2(127.1, 311.7))) * 437.5)); if (aQ.w > 1.5) p -= uSun.xz / max(uSun.y, 0.12) * a.z;
+  float low = a.w < -50.0 ? max(baseHeight(p), 0.0) * uExag : a.w * uExag; return onSphere(p, low + (aQ.w > 1.5 ? 0.00004 : a.z * uCityOn * (1.0 - 0.95 * fall)));
+}
+void main(){
+  float r = length(aF.xy), k, severe, broken; shocked(r, max(aF.z, 0.0), k, severe, broken); float fall = aF.z < 0.0 ? hurt(r) : smoothstep(0.05, 0.7, broken);
+  vec3 a = spot(aA, fall), b = spot(aB, fall), p = aQ.x > 0.5 ? b : a, eye = cameraPosition - p; float px = length(eye) / uPx, wide = max(aQ.z, px), all = wide * 0.5 + px; eye = normalize(eye);
+  vec3 side = cross(b - a, eye); float l = length(side); side = l > 1e-9 ? side / l : vec3(0.0); vW = p + side * aQ.y * all; vS = side; vE = eye; vEdge = aQ.y * all / px; vHalf = wide * 0.5 / px; vKind = aQ.w;
+  vA = aQ.z / wide * (aQ.w < 0.5 ? 1.0 - fall : aQ.w > 1.5 ? 1.0 - step(0.01, fall) : 1.0) * step(1.1, craterNear(aF.xy)) * step(0.99, uCityOn); gl_Position = vA > 0.03 ? projectionMatrix * viewMatrix * vec4(vW, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+export const wireFrag = /* glsl */`
+precision highp float; precision highp sampler2D;` + CONST + LIGHTING + /* glsl */`
+uniform sampler2D uDepth, uVolume; uniform mat4 projectionMatrix; uniform float uHasVol, uAir; in vec3 vW, vS, vE; in float vEdge, vA; flat in float vHalf, vKind; out vec4 outColor;
+void main(){
+  // Behind something? Both distances from the depths, with some leeway for what lies on the ground
+  float a = projectionMatrix[2][2], b = projectionMatrix[3][2], there = b / (texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r * 2.0 - 1.0 + a), here = b / (gl_FragCoord.z * 2.0 - 1.0 + a); if (here > there * 1.002 + (vKind > 1.5 ? 0.0006 : 0.00005)) discard;
+  float cover = vA * clamp(vHalf + 0.5 - abs(vEdge), 0.0, 1.0), day = smoothstep(-0.14, 0.35, uSun.y); if (uHasVol > 0.0 && uAir > 0.0) cover *= texture(uVolume, gl_FragCoord.xy / vec2(textureSize(uDepth, 0))).a;      // from the air the cloud lies in between
+  if (vKind > 1.5) { outColor = vec4(0.0, 0.0, 0.0, cover * 0.6 * smoothstep(0.03, 0.15, uSun.y) * (1.0 - uDust) * sunShadow(vW, vec3(0.0, 1.0, 0.0), 0.3)); return; }
+  float s = clamp(vEdge / vHalf, -1.0, 1.0); vec3 n = normalize(vS * s + vE * sqrt(1.0 - s * s * 0.99)), c = vKind > 0.5 ? vec3(0.13, 0.145, 0.14) : vec3(0.035, 0.03, 0.026);
+  vec3 sun = sunTint(uSun.y) * 3.1 * sunShadow(vW, n, 0.3) * (1.0 - 0.75 * uDust); outColor = vec4(c * (sun * max(dot(n, uSun), 0.0) + vec3(0.24, 0.36, 0.56) * (0.65 + 0.35 * n.y) * day + moonLight(n) + flashLight(vW, n)), cover);
 }`;
 /** What a near car does to the road: its shadow, and at night the light of its lamps. A strip that follows the slope, blended over the ground. */
 export const carGroundVert = SURFACE + CAR_ROAD + /* glsl */`

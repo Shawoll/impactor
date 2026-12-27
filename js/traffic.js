@@ -46,6 +46,8 @@ function around(points, size) {
   const id = (x, z) => Math.round(x / size) * 100003 + Math.round(z / size), set = new Set(); for (const [x, z] of points) for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) set.add(id(x + a * size, z + b * size));
   return (x, z) => set.has(id(x, z));
 }
+/** Is a point within 30 m or so of a tram track? */
+export const beside = tracks => around(tracks.flatMap(({ rows: q }) => Array.from({ length: q.length / ROW }, (_, i) => [q[i * ROW], q[i * ROW + 1]])), 0.03);
 /** Finds streets by where they begin or end, but only within reach of a deck. */
 function endsOf(roads, decks) {
   const C = 0.02, cells = new Map(), id = (x, z) => Math.round(x / C) * 100003 + Math.round(z / C), close = around(decks.flatMap(({ rows: q }) => [0, q.length - ROW].map(i => [q[i], q[i + 1]])), 0.2);
@@ -89,15 +91,44 @@ function gatesOf(paths, tracks) {
       const x = pts[i - w], z = pts[i - w + 1], u = pts[i] - x, v = pts[i + 1] - z, l = Math.hypot(u, v); if (!l) continue; const seen = new Set();
       for (let s = 0, n = Math.ceil(l / 0.04); s <= n; s++) for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) for (const hit of cells.get(id(x + u * s / n + a * C, z + v * s / n + b * C)) ?? []) {
         if (seen.has(hit)) continue; seen.add(hit); const [t, j] = hit, q = t.rows, X = q[j - ROW], Z = q[j - ROW + 1], U = q[j] - X, V = q[j + 1] - Z, m = Math.hypot(U, V), D = u * V - v * U, sin = Math.abs(D) / (l * m || 1); if (sin < (beside ? 0.35 : 0.15)) continue;
-        const f = ((X - x) * V - (Z - z) * U) / D, g = ((X - x) * v - (Z - z) * u) / D; if (f < 0 || f >= 1 || g < 0 || g >= 1) continue;
+        const f = ((X - x) * V - (Z - z) * U) / D, g = ((X - x) * v - (Z - z) * u) / D, more = 0.006 / l; if (f < (i === w ? -more : 0) || f >= (i + w >= pts.length ? 1 + more : 1) || g < 0 || g >= 1) continue;      // a street may end just before the track
         const high = q[j - ROW + 4] + (q[j + 4] - q[j - ROW + 4]) * g - (w > 4 ? pts[i - w + 4] + (pts[i + 4] - pts[i - w + 4]) * f : 0); if (Math.abs(high) > 0.003) continue;
-        const at = pts[i - w + 2] + l * f, half = Math.min(0.018, 0.0026 / sin + 0.0028); found.push({ a: at - half, b: at + half, track: t, s: q[j - ROW + 2] + m * g });
+        const at = pts[i - w + 2] + l * f, half = Math.min(0.018, (0.0026 + 0.002 * Math.sqrt(1 - Math.min(1, sin * sin))) / sin + 0.0028); found.push({ a: at - half, b: at + half, track: t, s: q[j - ROW + 2] + m * g });
       }
     }
     // Two tracks side by side are one crossing: nobody waits between them
     found.sort((p, q) => p.a - q.a); let last = null; for (const h of found) { if (last && h.a < last.b + 0.007) last.b = Math.max(last.b, h.b); else out.push(last = { path, len, a: h.a, b: h.b, marks: [], cars: null }); last.marks.push({ track: h.track, s: h.s }); }
   }
   return out;
+}
+/** How far from its middle a street's lanes lie, km. */
+export const laneOf = r => r.kind < 5 ? 0.0032 : 0.0018;
+const FINE = 0.004;
+/**
+ * Lanes of a street with tram tracks along it: [left, right], each its distance from the middle of the street every FINE km or so, or null where a track leaves no room for one. Undefined if no track is near.
+ * The map draws such a street anywhere: between the tracks, on one of them, or beside both. Gates look after tracks that cross.
+ */
+function lanesBy(r, tracks, gates, by) {
+  let close = false; for (let k = 3, p = r.pts; k < r.n * 3 && !close; k += 3) for (let j = 0, m = Math.ceil((p[k + 2] - p[k - 1]) / 0.03); j <= m && !close; j++) close = by(p[k - 3] + (p[k] - p[k - 3]) * j / (m || 1), p[k - 2] + (p[k + 1] - p[k - 2]) * j / (m || 1)); if (!close) return;
+  const p = r.pts, n = Math.max(2, Math.ceil(r.len / FINE) + 1), shut = gates.filter(g => g.path === r), ROOM = 0.00235, MOST = 0.0046; let any = false, i = 1;
+  const taken = Array.from({ length: n }, (_, k) => {
+    const s = k / (n - 1) * r.len, near = []; while (i < r.n - 1 && p[i * 3 + 2] < s) i++; const a = i * 3 - 3, l = p[a + 5] - p[a + 2] || 1e-6, u = (p[a + 3] - p[a]) / l, v = (p[a + 4] - p[a + 1]) / l, x = p[a] + u * (s - p[a + 2]), z = p[a + 1] + v * (s - p[a + 2]);
+    if (!by(x, z) || shut.some(g => s > g.a - 0.002 && s < g.b + 0.002)) return near;
+    for (const { rows: q } of tracks) for (let j = ROW; j < q.length; j += ROW) {
+      const X = q[j - ROW] - x, Z = q[j - ROW + 1] - z; if (X * X + Z * Z > 0.0009) continue; const U = q[j] - q[j - ROW], V = q[j + 1] - q[j - ROW + 1], m = Math.hypot(U, V); if (!m || Math.abs(U * v - V * u) > m * 0.5 || Math.abs(q[j + 4]) > 0.003) continue;
+      for (let f = 0, w = Math.ceil(m / 0.002); f <= w; f++) { const A = X + U * f / w, B = Z + V * f / w, off = B * u - A * v; if (Math.abs(A * u + B * v) < 0.0055 && Math.abs(off) < 0.012) near.push(off); }
+    }
+    any ||= near.length > 0; return near;
+  });
+  if (!any) return; const usual = laneOf(r);
+  return [-1, 1].map(side => {
+    const lane = new Float32Array(n); let was = null;
+    for (let k = 0; k < n; k++) {
+      const free = o => o > 0.001 && o < MOST && taken[k].every(t => Math.abs(o * side - t) > ROOM - 1e-6); let o = usual; if (!free(o)) { o = Infinity; for (const t of taken[k]) for (const e of [t * side - ROOM, t * side + ROOM]) if (free(e) && Math.abs(e - usual) < Math.abs(o - usual)) o = e; }
+      if (o === Infinity || was !== null && Math.abs(o - was) > 0.0015) return null; lane[k] = was = o;
+    }
+    return lane;
+  });
 }
 /** Does this street run along one of the decks? Small streets are on the map twice, as street and as bridge. */
 function along(r, decks) {
@@ -121,14 +152,21 @@ export class Traffic {
     const rnd = mulberry(23), total = roads[roads.length - 1].sum, km = roads.reduce((s, r) => s + r.len, 0); const n = Math.min((this.max - this.over) >> 1, Math.round(km * 14)); this.n = this.over + n; this.cross();
     for (let i = 0; i < n; i++) {
       const w = rnd() * total; let a = 0, b = roads.length - 1; while (a < b) { const m = (a + b) >> 1; roads[m].sum < w ? a = m + 1 : b = m; }
-      const r = roads[a]; this.cars.push({ r, s: rnd() * r.len, v: SPEED[r.kind] * (0.7 + 0.6 * rnd()), back: rnd() < 0.5, i: 1 }); const c = this.cars[i]; if (r.twin) { c.row = c.back ? -1 : 1; c.back = false; }      // one way: everyone goes forwards, in two rows
+      const r = roads[a]; this.cars.push({ r, s: rnd() * r.len, v: SPEED[r.kind] * (0.7 + 0.6 * rnd()), back: rnd() < 0.5, i: 1 }); const c = this.cars[i]; c.turn = c.back; if (r.twin) c.row = c.back ? -1 : 1; this.settle(c);      // one way: everyone goes forwards, in two rows
     }
     this.park(); this.fresh = true; this.step(0);
   }
-  /** Cars on bridges keep to their lane and their distance. */
+  /** Which way a car drives, and in which lane. Where a tram track takes one lane of a street, everyone uses the other: the street is one-way. */
+  settle(c) {
+    const l = c.r.lanes; c.side = c.row ?? (c.turn ? -this.hand : this.hand); if (l && !l[c.side > 0 ? 1 : 0]) c.side = -c.side; c.lane = l?.[c.side > 0 ? 1 : 0]; c.out = !!l && !c.lane; c.back = !c.row && c.side !== this.hand;
+  }
+  /** Cars on bridges keep to their lane and their distance, and those on streets clear of the trams. */
   cross() {
+    this.meet(); const tracks = this.decks?.filter(d => d.tram), by = tracks?.length && beside(tracks); for (const r of this.roads ?? []) r.lanes = by ? lanesBy(r, tracks, this.gates, by) : undefined; for (const c of this.cars) this.settle(c);
+  }
+  meet() {
     this.crossing = []; const { roads, hand } = this, decks = this.decks?.filter(d => !d.tram), tracks = this.decks?.filter(d => d.tram); this.trams.use(tracks); for (const r of roads ?? []) r.under = r.rails = false; if (!roads?.length) return;
-    if (tracks?.length) { const by = around(tracks.flatMap(({ rows: q }) => Array.from({ length: q.length / ROW }, (_, i) => [q[i * ROW], q[i * ROW + 1]])), 0.03); for (const t of tracks) t.box = boxOf(t.rows); for (const r of roads) { let n = 0; for (let i = 0; i < r.n; i++) if (by(r.pts[i * 3], r.pts[i * 3 + 1])) n++; r.rails = n > 0 && along(r, tracks); } }
+    if (tracks?.length) { const by = beside(tracks); for (const t of tracks) t.box = boxOf(t.rows); for (const r of roads) { let n = 0; for (let i = 0; i < r.n; i++) if (by(r.pts[i * 3], r.pts[i * 3 + 1])) n++; r.rails = n > 0 && along(r, tracks); } }
     this.gates = []; const cars = roads.map(r => ({ path: r, pts: r.pts, w: 3, len: r.len, along: r.rails }));
     if (!decks?.length) { if (tracks?.length) this.gates = gatesOf(cars, tracks); return; }
     const rnd = mulberry(47), near = endsOf(roads, decks), lanes = []; let want = 0;
@@ -149,8 +187,8 @@ export class Traffic {
     for (const { tram, rows: q } of this.decks ?? []) if (tram) for (let i = ROW; i < q.length; i += ROW) for (let j = 0; j < 4; j++) rails.push([q[i] + (q[i - ROW] - q[i]) * j / 4, q[i + 1] + (q[i - ROW + 1] - q[i + 1]) * j / 4]); const track = around(rails, 0.003);
     for (const r of roads.filter(r => r.kind > 1 && Math.hypot(r.pts[0], r.pts[1]) < 2.2).sort((a, b) => Math.hypot(a.pts[0], a.pts[1]) - Math.hypot(b.pts[0], b.pts[1]))) {
       for (let i = 1; i < r.n && k < this.max; i++) {
-        const a = i * 3 - 3, p = r.pts, l = p[a + 5] - p[a + 2], dx = (p[a + 3] - p[a]) / l, dz = (p[a + 4] - p[a + 1]) / l, off = (r.kind < 5 ? 0.0066 : 0.0044) * (-r.twin || this.hand);
-        for (let s = 0.012; s < l - 0.012 && k < this.max; s += 0.0062) { if (rnd() > 0.42) continue; const d = rnd() < 0.5 && !r.twin ? -1 : 1, x = p[a] + dx * s - dz * d * off, z = p[a + 1] + dz * s + dx * d * off; P.set([r.under || track(x, z) ? AWAY : x, z, dx * d, dz * d], k++ * 4); }
+        const a = i * 3 - 3, p = r.pts, usual = laneOf(r), l = p[a + 5] - p[a + 2], dx = (p[a + 3] - p[a]) / l, dz = (p[a + 4] - p[a + 1]) / l, off = (r.kind < 5 ? 0.0066 : 0.0044) * (-r.twin || this.hand);
+        for (let s = 0.012; s < l - 0.012 && k < this.max; s += 0.0062) { if (rnd() > 0.42) continue; const d = rnd() < 0.5 && !r.twin ? -1 : 1, x = p[a] + dx * s - dz * d * off, z = p[a + 1] + dz * s + dx * d * off; const lane = r.lanes?.[(d * off > 0) ? 1 : 0], tight = lane && lane[Math.round((p[a + 2] + s) / r.len * (lane.length - 1))] > usual + 0.0004; P.set([r.under || tight || track(x, z) ? AWAY : x, z, dx * d, dz * d], k++ * 4); }
       }
     }
     this.all = k;
@@ -158,11 +196,11 @@ export class Traffic {
   /** Cars wait for trams: `room` is how far a car may still go in this step. Those waiting in one lane line up behind each other. */
   wait() {
     for (const g of this.gates) {
-      if (!g.cars) { g.cars = [...this.cars, ...this.crossing].filter(c => (c.w ?? c.r) === g.path); g.lanes = new Map(); for (const c of g.cars) { const k = c.w ? c.side : `${c.back} ${c.row}`; g.lanes.has(k) ? g.lanes.get(k).push(c) : g.lanes.set(k, [c]); } }
+      if (!g.cars) { g.cars = [...this.cars, ...this.crossing].filter(c => (c.w ?? c.r) === g.path); g.lanes = new Map(); for (const c of g.cars) { const k = c.side; g.lanes.has(k) ? g.lanes.get(k).push(c) : g.lanes.set(k, [c]); } }
       for (const c of g.cars) c.room = Infinity;
     }
     for (const g of this.gates) if (g.marks.some(m => this.trams.near(m.track, m.s))) for (const lane of g.lanes.values()) {
-      const line = lane.map(c => { const to = (c.back ? g.len - g.b : g.a) - c.s; return [((to % g.len) + g.len) % g.len, c]; }).filter(q => q[0] < 0.07).sort((p, q) => p[0] - q[0]); line.forEach(([to, c], i) => { c.room = Math.min(c.room, Math.max(0, to - i * 0.0072)); });
+      const line = lane.map(c => { const to = (c.back ? g.len - g.b : g.a) - c.s; return [((to % g.len) + g.len) % g.len, c]; }).filter(q => q[0] < Math.min(0.07, g.len - g.b + g.a)).sort((p, q) => p[0] - q[0]); line.forEach(([to, c], i) => { c.room = Math.min(c.room, Math.max(0, to - i * 0.0072)); });
     }
   }
   /** Move on by dt seconds. `go` is false once something has fallen from the sky. */
@@ -178,8 +216,8 @@ export class Traffic {
     for (let k = this.over; k < this.n; k++) {
       const c = this.cars[k - this.over], { pts, n, len } = c.r; c.s += Math.min(c.v * dt * this.pace, c.room ?? Infinity); if (c.s >= len) { c.s -= len; c.i = 1; }
       const s = c.back ? len - c.s : c.s; let i = c.i; while (i < n - 1 && pts[i * 3 + 2] < s) i++; while (i > 1 && pts[i * 3 - 1] > s) i--; c.i = i;
-      const a = i * 3 - 3, l = pts[a + 5] - pts[a + 2] || 1e-6, f = (s - pts[a + 2]) / l, dx = (pts[a + 3] - pts[a]) / l, dz = (pts[a + 4] - pts[a + 1]) / l, d = c.back ? -1 : 1, lane = (c.r.rails ? 0.0046 : c.r.kind < 5 ? 0.0032 : 0.0018) * (c.row ?? this.hand);
-      P[k * 4] = c.r.under ? AWAY : pts[a] + dx * l * f - dz * d * lane; P[k * 4 + 1] = pts[a + 1] + dz * l * f + dx * d * lane; P[k * 4 + 2] = dx * d; P[k * 4 + 3] = dz * d;
+      const a = i * 3 - 3, l = pts[a + 5] - pts[a + 2] || 1e-6, f = (s - pts[a + 2]) / l, dx = (pts[a + 3] - pts[a]) / l, dz = (pts[a + 4] - pts[a + 1]) / l, d = c.back ? -1 : 1; let lane = laneOf(c.r); if (c.lane) { const q = Math.min(1, s / len) * (c.lane.length - 1), j = Math.min(c.lane.length - 2, Math.floor(q)); lane = c.lane[j] + (c.lane[j + 1] - c.lane[j]) * (q - j); } lane *= c.side;
+      P[k * 4] = c.r.under || c.out ? AWAY : pts[a] + dx * l * f - dz * lane; P[k * 4 + 1] = pts[a + 1] + dz * l * f + dx * lane; P[k * 4 + 2] = dx * d; P[k * 4 + 3] = dz * d;
     }
   }
 }

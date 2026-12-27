@@ -16,6 +16,7 @@ import { windSpeed } from './physics.js';
 import { scar } from './land.js';
 import { broadTree, firTree } from './trees.js';
 import { carShape, tramShape, vanShape } from './cars.js';
+import { wiresFrom } from './wires.js';
 import { leftAt } from './people.js';
 
 const R = 6371, RAD = Math.PI / 180, CITY = 4.7;
@@ -198,6 +199,10 @@ export class World {
       });
     });
 
+    // The wires over them, in a scene of their own: see `wireVert`
+    this.wireScene = new T.Scene(); this.wires = new T.Mesh(new T.BufferGeometry(), this.mat(G.wireVert, G.wireFrag, { transparent: true, depthTest: false, depthWrite: false, side: T.DoubleSide }, { uPx: own.uPx, uDepth: { value: null }, uVolume: { value: null }, uHasVol: { value: 0 }, uAir: { value: 0 } }));
+    this.wires.frustumCulled = false; this.wires.visible = false; this.wireScene.add(this.wires);
+
     const points = (vert, own, blending, order, depthWrite = false) => {
       const m = new T.Points(new T.BufferGeometry(), this.mat(vert, G.puffFrag, { transparent: true, depthWrite, blending }, { uT: { value: 0 }, uPx: { value: 1 }, uHard: { value: 0 }, ...own }));
       m.frustumCulled = false; m.renderOrder = order; m.visible = false; this.scene.add(m); return m;
@@ -223,7 +228,7 @@ export class World {
     const breathe = () => new Promise(ok => setTimeout(ok));   // lets the loading screen move between two heavy steps
     const r = this.renderer, hidden = this.scene.children.filter(o => !o.visible); hidden.forEach(o => { o.visible = true; });
     const jobs = []; const go = (target, scene, cam) => { r.setRenderTarget(target); jobs.push(r.compileAsync(scene, cam)); };
-    go(this.rtScene, this.scene, this.camera); go(this.shadowRT, this.shadowScene, this.camera);
+    go(this.rtScene, this.scene, this.camera); go(this.shadowRT, this.shadowScene, this.camera); this.wires.visible = true; go(this.rtLit, this.wireScene, this.camera); this.wires.visible = false;
     for (const [m, t] of [[this.volume, this.rtVol], [this.atmo, this.rtLit], [this.down, this.rtLit], [this.upm, this.rtLit], [this.final, null]]) { this.quad.material = m; go(t, this.quadScene, this.quadCam); }
     r.setRenderTarget(null); hidden.forEach(o => { o.visible = false; });
     await Promise.race([Promise.all(jobs), new Promise(d => setTimeout(d, 8000))]); done('shaders'); await breathe();
@@ -985,7 +990,7 @@ export class World {
     if (close && !this.aged && !this.split) { const s = this.paving; if (s) s.left ??= leftAt(...toLatLon(this.place.loc.lat, this.place.loc.lon, s.x, s.z)); this.traffic.use(s ? s.roads ??= roadsFrom(s.streets, s.x, s.z) : null, this.hasCity ? this.works.geometry.userData.decks : null, s?.left); }
     this.cars.visible = !!this.traffic.n && !this.aged && close && !this.split && U.uStC.value.w > 0.5;
     if (this.cars.visible) { this.traffic.step(this.reduced ? 0 : dt, !(this.fx && this.simTime >= 0)); this.carPos.clearUpdateRanges(); this.carDeck.clearUpdateRanges(); this.carDeck.addUpdateRange(0, this.traffic.over * 4); if (this.traffic.fresh) this.traffic.fresh = false; else this.carPos.addUpdateRange(0, this.traffic.n * 4); this.carPos.needsUpdate = this.carDeck.needsUpdate = true; this.cars.geometry.instanceCount = this.traffic.all; this.cars.material.uniforms.uCarOn.value.y = this.fx && this.simTime >= 0 ? 0.7 : 1; }
-    this.layRails(this.cars.visible ? this.works.geometry.userData.decks : null); for (const m of this.trams) { const n = m.userData.list.n; m.visible = this.cars.visible && n > 0; m.geometry.instanceCount = n; if (m.visible) for (const k of ['iCar', 'iDeck', 'iSeed']) m.geometry.getAttribute(k).needsUpdate = true; }
+    this.layRails(this.cars.visible ? this.works.geometry.userData.decks : null); this.hangWires(this.cars.visible && (o || cam.dist < 5) ? this.works.geometry.userData.decks : null); for (const m of this.trams) { const n = m.userData.list.n; m.visible = this.cars.visible && n > 0; m.geometry.instanceCount = n; if (m.visible) for (const k of ['iCar', 'iDeck', 'iSeed']) m.geometry.getAttribute(k).needsUpdate = true; }
     this.pickCars(this.cars.visible && o && !o.rim ? [0.12, 0.2, 0.25][this.tier] : 0);
 
     // Camera
@@ -1056,7 +1061,9 @@ export class World {
     const vol = this.volume.uniforms.uBound.value.w > 0.004 && U.uVol.value;
     if (vol) this.pass(this.volume, this.rtVol);
     const A = this.atmo.uniforms; A.uScene.value = this.rtScene.texture; A.uVolume.value = this.rtVol.texture; A.uHasVol.value = vol ? 1 : 0;
-    this.pass(this.atmo, this.rtLit); this.post(this.rtLit, side);
+    this.pass(this.atmo, this.rtLit);
+    if (this.wires.visible) { const W = this.wires.material.uniforms; W.uDepth.value = this.rtScene.depthTexture; W.uVolume.value = this.rtVol.texture; W.uHasVol.value = vol ? 1 : 0; W.uAir.value = o ? 0 : 1; r.setRenderTarget(this.rtLit); r.render(this.wireScene, c); }
+    this.post(this.rtLit, side);
   }
   /** Glow, exposure and grain, then on to the screen. */
   post(from, side) {
@@ -1085,6 +1092,12 @@ export class World {
       }
     }
     m.geometry.dispose(); const g = m.geometry = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(pos), 3)); g.setAttribute('aRail', new T.BufferAttribute(new Float32Array(rail), 4)); g.setIndex(ix); m.userData.decks = decks; m.userData.n = ix.length; m.visible = ix.length > 0;
+  }
+  /** The wires over the tracks and their poles, which keep clear of the lanes. */
+  hangWires(decks) {
+    const m = this.wires, roads = this.traffic.roads; m.visible = !!decks && m.userData.n > 0; if (!decks || m.userData.decks === decks && m.userData.roads === roads) return;
+    const w = wiresFrom(decks, roads ?? []), g = new T.BufferGeometry(); m.geometry.dispose(); m.geometry = g; Object.assign(m.userData, { decks, roads, n: w?.n ?? 0, poles: w?.poles }); m.visible = !!w; if (!w) return;
+    for (const [k, n] of [['aA', 4], ['aB', 4], ['aQ', 4], ['aF', 3]]) g.setAttribute(k, new T.BufferAttribute(w[k], n)); g.setIndex(new T.BufferAttribute(w.index, 1));
   }
   /** Hand the cars within `reach` km of whoever stands here to the detailed meshes. */
   pickCars(reach) {

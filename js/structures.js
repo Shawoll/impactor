@@ -155,7 +155,9 @@ function rails(mark, { line, stops }, land, deck) {
     for (let k = i ? 1 : n; k <= n; k++) { const t = k / n, px = mix(a, x, t), pz = mix(b, z, t), g = land(px, pz), d = deck.of(mark, px, pz); if (d) luck = d.luck; rows.push(px, pz, s + l * t, g, d ? Math.max(d.y, g + 0.0007) - g : 0, 0, 0, d ? 1 + d.wet : 0); }
     s += l;
   });
-  return { tram: true, stops, luck, len: s, rows: Float32Array.from(rows) };
+  // Where the wires hang from the bridge itself: beside each of its cross beams, km along the track
+  const [a, b, n] = mark.beams ?? [], hung = Array.from({ length: n ? n + 1 : 0 }, (_, i) => { const x = mix(a[0], b[0], i / n), z = mix(a[1], b[1], i / n); let best = 0.01, at = null; for (let k = 0; k < rows.length; k += ROW) { const d = k ? [rows[k] - rows[k - ROW], rows[k + 1] - rows[k - ROW + 1]] : [0, 0], m = d[0] ** 2 + d[1] ** 2, f = m ? clamp(((x - rows[k - ROW]) * d[0] + (z - rows[k - ROW + 1]) * d[1]) / m) : 0, o = k ? k - ROW : 0, e = Math.hypot(rows[o] + d[0] * f - x, rows[o + 1] + d[1] * f - z); if (e < best) { best = e; at = rows[o + 2] + Math.sqrt(m) * f; } } return at; }).filter(s => s !== null).sort((p, q) => p - q);
+  return { tram: true, stops, hung, luck, len: s, rows: Float32Array.from(rows) };
 }
 /** Two gate towers with main cables and hangers, where the water is too wide for piers. */
 function hang(m, L, left, right, land, luck) {
